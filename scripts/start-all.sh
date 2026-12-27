@@ -225,7 +225,7 @@ cmd_start() {
   info "后端 API     : http://127.0.0.1:${BACKEND_PORT}/api/health"
   info "MinIO Console: http://127.0.0.1:9001"
   info "账号         : admin / .env 中 INIT_ADMIN_PASSWORD（首次初始化会打印随机密码）"
-  info "算法配置     : YOLO 权重在「缺陷类别与模型」上传 .pt；VLM 在 .env 配置 OpenAI 兼容端点（见 report/算法接口说明.md）"
+  info "算法配置     : 仅支持 ONNX，在「缺陷类别与模型」上传 .onnx；VLM 在 .env 配置 OpenAI 兼容端点（见 report/算法接口说明.md）"
   info "查看状态     : scripts/start-all.sh status"
   info "停止应用     : scripts/start-all.sh stop（加 --infra 同时停止 MySQL/Redis/MediaMTX/MinIO）"
 }

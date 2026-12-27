@@ -183,7 +183,8 @@ def health():
          "status": "running" if worker else "offline",
          "active_model": active_model.version if active_model else "未启用模型",
          "queue": queue, "concurrency": config.yolo_batch_size,
-         "detail": "Redis Worker 在线" if worker else "Worker 未运行，请启动 scripts/start-backend.sh 的 worker"},
+         "detail": "ONNX Runtime / Redis Worker 在线" if worker
+                   else "Worker 未运行，请启动 scripts/start-backend.sh 的 worker"},
         {"name": "VLM 精细判断", "subtitle": "缺陷类别、严重度与判定依据输出", "icon": "bi-robot", "tone": "orange",
          "status": "degraded" if vlm_degraded else "running",
          "active_model": config.vlm_model or "未配置云端/本地端点",

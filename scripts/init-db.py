@@ -63,8 +63,8 @@ def main():
                         data_scope=scope, enabled=True))
         if not db.scalars(select(ModelVersion)).first():
             db.add(ModelVersion(
-                name="RoadDefect-YOLO", version="v0.1.0", file="road_defect.pt",
-                enabled=False, created_at=iso_now(), note="占位模型记录；请通过 /api/models/<id>/upload 上传真实 .pt 权重后启用",
+                name="RoadDefect-YOLO", version="v0.1.0", file="road_defect.onnx",
+                enabled=False, created_at=iso_now(), note="占位模型记录；请通过 /api/models/<id>/upload 上传真实 .onnx 模型后启用",
             ))
         if not db.get(SystemSetting, SETTINGS_KEY):
             db.add(SystemSetting(key=SETTINGS_KEY, value=DEFAULT_SETTINGS, updated_at=iso_now()))

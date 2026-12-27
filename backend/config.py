@@ -70,7 +70,7 @@ class BackendConfig:
 
     weights_dir: str = os.getenv("YOLO_WEIGHTS_DIR", str(ROOT / "storage" / "models"))
     evidence_dir: str = os.getenv("EVIDENCE_WORK_DIR", str(ROOT / "storage" / "tmp"))
-    yolo_device: str = os.getenv("YOLO_DEVICE", "auto")
+    # 推理引擎仅支持 ONNX（通过 Ultralytics + ONNX Runtime 加载）
     yolo_imgsz: int = _int("YOLO_IMGSZ", 640)
     yolo_batch_size: int = _int("YOLO_INFER_BATCH_SIZE", 1)
     yolo_coarse_threshold: float = _float("YOLO_COARSE_THRESHOLD", 0.35)

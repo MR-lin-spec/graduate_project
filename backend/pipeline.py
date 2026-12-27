@@ -195,13 +195,17 @@ def parse_dataset(dataset: Dataset, data: bytes) -> None:
 
 
 def _yolo_predictor(model: ModelVersion):
-    """加载 YOLO 权重；权重不存在时返回 None。"""
+    """仅加载 ONNX 模型（Ultralytics + ONNX Runtime）；文件不存在时返回 None。"""
     from ultralytics import YOLO  # 延迟导入，避免无模型时拖慢启动
 
-    weight_path = Path(config.weights_dir) / _safe_name(model.file)
-    if not weight_path.exists() and model.object_key and storage.exists(model.object_key):
+    filename = _safe_name(model.file)
+    if not filename.lower().endswith(".onnx"):
+        raise ValueError(f"仅支持 ONNX 模型推理，当前模型文件：{filename}")
+    weight_path = Path(config.weights_dir) / filename
+    object_key = model.object_key or f"models/{model.id}/{filename}"
+    if not weight_path.exists() and storage.exists(object_key):
         Path(config.weights_dir).mkdir(parents=True, exist_ok=True)
-        weight_path.write_bytes(storage.get_bytes(model.object_key))
+        weight_path.write_bytes(storage.get_bytes(object_key))
     if not weight_path.exists():
         return None
     return YOLO(str(weight_path))
@@ -525,7 +529,6 @@ def run_task(task_id: int, on_stage=None) -> dict:
                     if predictor is not None:
                         pred = predictor.predict(
                             frame, conf=task.yolo_threshold, imgsz=config.yolo_imgsz,
-                            device=None if config.yolo_device == "auto" else config.yolo_device,
                             batch=config.yolo_batch_size, verbose=False,
                         )[0]
                         boxes = pred.boxes

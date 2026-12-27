@@ -2,7 +2,8 @@
 
 > 更新日期：2026-12-27
 > 面向道路巡检图片/视频，采用 **YOLO 轻量化粗筛 + VLM 精细判断 + 规范 RAG + 人工复核**，输出缺陷类别、严重度、判定依据、证据图/证据视频与巡检报告。
-> 技术栈：Flask 3 + Bootstrap 5.3.3 + SQLAlchemy 2 + MySQL 8.4 + Redis 7.4 + MinIO + Ultralytics YOLO + OpenAI 兼容 VLM。
+> 技术栈：Flask 3 + Bootstrap 5.3.3 + SQLAlchemy 2 + MySQL 8.4 + Redis 7.4 + MinIO + ONNX Runtime（Ultralytics 导出/推理）+ OpenAI 兼容 VLM。
+> **算法约束：粗筛推理仅接受 `.onnx` 模型，`.pt` 等格式会被接口拒绝。**
 
 ---
 
@@ -52,7 +53,7 @@ graduate_project/
 │   └── routes/               # 12 个 REST/SSE 蓝图
 ├── templates/ / static/      # Jinja 模板、本地化 Bootstrap 5.3.3、原生 JS/SVG
 ├── infra/                    # MySQL/Redis/MediaMTX/MinIO 启动脚本与 .env.example
-├── scripts/                  # init-db.py、start-backend.sh、JS 检查与 vendor 同步
+├── scripts/                  # init-db.py、start-all.sh、start-backend.sh、JS 检查与 vendor 同步
 ├── tests/                    # smoke_test.py（演示态）、backend_smoke_test.py（真实链路）
 └── report/                   # 需求、环境、前后端架构、算法接口与技术文档
 ```
@@ -202,7 +203,7 @@ scripts/start-backend.sh stop      # 停止 API 与 Worker
 | `BACKEND_HOST` / `BACKEND_PORT` | `127.0.0.1` / `8081` | 后端监听地址，供前端代理访问 |
 | `APP_SECRET_KEY` | 空则临时随机 | HMAC 会话令牌签名密钥；**生产必须设置随机强密钥**，重启后不失效 |
 | `AUTH_TOKEN_TTL_SECONDS` | `86400` | 令牌有效期（秒）；重置密码会递增 `token_version` 撤销旧登录态 |
-| `MAX_UPLOAD_MB` | `200` | 单文件上传上限（图片/视频/`.pt`/PDF） |
+| `MAX_UPLOAD_MB` | `200` | 单文件上传上限（图片/视频/`.onnx`/PDF） |
 | `MAX_VIDEO_SECONDS` | `600` | 视频时长上限；超限标记解析失败并保留原因 |
 | `EVIDENCE_VIDEO_SECONDS` | `10` | 缺陷触发前后证据视频半窗长度（秒） |
 | `API_TIMEOUT_SECONDS` / `PROBE_TIMEOUT_SECONDS` | `5` / `1` | 前端代理超时与健康探测 TCP 超时 |
@@ -226,23 +227,113 @@ curl -sS -b /tmp/rdi.cookie http://127.0.0.1:8081/api/health
 
 算法接口位于 `backend/pipeline.py` 的 `_yolo_predictor()` 与 `_vlm_judge()`，完整请求/响应格式、格式转换与替换清单见 **`report/算法接口说明.md`**。
 
-### 5.1 YOLO 粗筛部署
+### 5.1 算法注册：ONNX 模型从导出到部署的详细步骤
 
-1. 训练并导出 Ultralytics 兼容 `.pt` 权重（如 `best.pt`），确保权重 `names` 中的类别名与系统 `categories` 表中的 `code` 或 `name` 一致（默认：裂缝 `crack`、坑槽 `pothole`、车辙 `rutting`、沉陷 `subsidence`、井盖破损 `manhole`、标线缺失 `marking`）。
-2. 在页面「缺陷类别与模型」登记模型版本（或直接调用接口）：
-   - `POST /api/models`：`{"name":"RoadDefect-YOLO","version":"v2.3.1","file":"road_defect_v231.pt"}`
-   - `POST /api/models/<id>/upload`：`multipart/form-data`，字段名 `file`，上传 `.pt` 权重到 MinIO `models/<id>/<file>`。
-   - `POST /api/models/<id>/activate`：启用该版本（同时只有一个启用版本，并广播热重载）。
-3. Worker 首次执行任务时自动从 MinIO 下载权重缓存到 `YOLO_WEIGHTS_DIR`，由 `ultralytics.YOLO` 加载；未上传权重时任务启动会被拒绝并提示「YOLO 权重文件未上传」。
+> **只允许 `.onnx` 推理**：`POST /api/models`、`POST /api/models/<id>/upload`、`POST /api/models/<id>/activate` 与 Worker 加载均强制校验 `.onnx` 后缀；上传 `.pt` 会返回 400。推理由 Ultralytics + ONNX Runtime 执行，无需在 Worker 中安装自定义网络模块。
 
-| 环境变量 | 默认 | 说明 |
+#### 步骤 0：把训练模型导出为 ONNX 并核对类别
+
+在拥有训练环境（含自定义 Ultralytics 模块）的机器上运行：
+
+```python
+from ultralytics import YOLO
+
+model = YOLO("best.pt")                     # 或自定义结构 + 训练权重的 .pt
+model.names = {0: "crack", 1: "pothole", 2: "rutting", 3: "subsidence", 4: "manhole"}
+model.export(format="onnx", imgsz=640, opset=17, simplify=False)
+```
+
+- 推荐 `opset=17`、`imgsz=640`（与 `.env` 中 `YOLO_IMGSZ` 保持一致）；不要使用 `simplify=True` 以免自动安装 `onnxslim` 与本机 PyTorch 依赖冲突。
+- 导出后自检 `names` 与类别顺序：`YOLO("best.onnx").names` 必须包含你的缺陷类别名，且与数据库 `categories` 的 `name` 或 `code` 对应（默认：裂缝 `crack`、坑槽 `pothole`、车辙 `rutting`、沉陷 `subsidence`、井盖破损 `manhole`、标线缺失 `marking`）；否则后端 `_map_class()` 无法正确映射。
+- 单帧自检：`YOLO("best.onnx").predict(cv2.imread("sample.jpg"), imgsz=640, verbose=False)` 能正常输出 `boxes`。
+- **自定义 Ultralytics 模块的处理**：导出后 ONNX 已固化网络结构，部署端不再需要自定义 Python 类；导出失败（不支持的算子、动态 shape、`names` 丢失等）见 [`report/比较通用性的解决建议.md`](./report/比较通用性的解决建议.md)。
+
+#### 步骤 1：MinIO 上要做什么
+
+后端约定的 ONNX 对象路径为 **`models/<模型ID>/<文件名>.onnx`**，桶名由 `infra/.env` 的 `MINIO_BUCKET` 决定（默认 `graduate-video`）。
+
+先确认 MinIO 与桶可用：
+
+```bash
+curl -fsS http://127.0.0.1:9000/minio/health/ready && echo " MinIO OK"
+bin/mc ls local-minio/                 # 应看到 graduate-video
+```
+
+- **方式 A（推荐，后端自动上传到 MinIO）**：先调用 `POST /api/models` 登记模型获得 `<id>`，再调用 `POST /api/models/<id>/upload` 上传 `.onnx`；后端自动执行 `storage.put_bytes("models/<id>/<file>", ...)` 并写入 `models.object_key`，同时记录审计日志。无需手工操作 MinIO。
+- **方式 B（手工把 ONNX 放进 MinIO）**：先 `POST /api/models` 登记得到 `<id>` 与 `file`，再用 `mc` 上传到约定路径：
+
+  ```bash
+  bin/mc cp /path/to/road_defect_v2.3.1.onnx \
+    local-minio/graduate-video/models/<模型ID>/road_defect_v2.3.1.onnx
+  bin/mc stat local-minio/graduate-video/models/<模型ID>/road_defect_v2.3.1.onnx
+  ```
+
+  后端 `_weight_ready()` 与 `_yolo_predictor()` 已支持默认路径回退：只要对象在 `models/<id>/<file>`，`POST /api/models/<id>/activate` 与任务启动即可识别，无需再调 `/upload`。若想显式记录 `object_key`，可再调用一次 `/upload`。
+
+MinIO 注意事项：
+
+- 文件命名建议带版本号与输入尺寸（如 `road_defect_v2.3.1_640.onnx`），上传前后可用 `sha256sum` 校验，避免误传旧模型。
+- MinIO 无需开放公网读权限，后端通过 SDK 内部读取；Access Key / Secret Key 只在 `infra/.env` 中配置。
+- 删除模型版本时后端会自动删除对应 MinIO 对象；启用中的模型不允许删除。
+- 若修改了 `MINIO_BUCKET`，需同步 `infra/.env` 并重启后端；桶不存在时 `scripts/init-db.py` 会自动创建。
+
+#### 步骤 2：本地配置要修改什么
+
+修改根目录 `.env`（中间件凭据在 `infra/.env`）：
+
+| 变量 | 默认 | 修改建议 |
 |---|---:|---|
-| `YOLO_WEIGHTS_DIR` | `storage/models` | 本地权重缓存目录 |
-| `YOLO_DEVICE` | `auto` | `auto` / `cpu` / `cuda` / `0`；低显存可强制 `cpu` |
-| `YOLO_IMGSZ` | `640` | 推理输入尺寸；显存不足可降为 `320`/`416` |
-| `YOLO_INFER_BATCH_SIZE` | `1` | 批量大小；约 2GB 显存保持 `1` |
-| `YOLO_COARSE_THRESHOLD` | `0.35` | 默认粗筛阈值；实际以任务 `yolo_threshold` 为准 |
-| `YOLO_UNAVAILABLE_FAIL` | `true` | 权重加载失败时任务标记 `failed`；设 `false` 降级为空候选 |
+| `YOLO_WEIGHTS_DIR` | `storage/models` | Worker 从 MinIO 下载 ONNX 的本地缓存目录；需对运行用户可写 |
+| `YOLO_IMGSZ` | `640` | **必须与 ONNX 导出 `imgsz` 一致**；显存不足时在导出与配置中同时改为 `320`/`416` |
+| `YOLO_INFER_BATCH_SIZE` | `1` | 批量大小；低显存保持 `1` |
+| `YOLO_COARSE_THRESHOLD` | `0.35` | 默认粗筛阈值，实际以任务字段 `yolo_threshold` 为准 |
+| `YOLO_UNAVAILABLE_FAIL` | `true` | ONNX 加载失败时任务标记 `failed`；设 `false` 降级为空候选 |
+| `CUDA_VISIBLE_DEVICES` | 未设置 | ONNX Runtime 执行提供程序由 Ultralytics 自动选择（有 CUDA 用 GPU，否则 CPU）；设为 `""` 可强制 CPU |
+| `MAX_UPLOAD_MB` | `200` | 单文件上传上限（含 `.onnx` 模型） |
+| `MINIO_ENDPOINT` / `MINIO_BUCKET` / `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | 见 `infra/.env.example` | 与步骤 1 的桶与凭据保持一致 |
+| `VLM_API_BASE_URL` / `VLM_API_KEY` / `VLM_MODEL` | 空 | 精细判断端点；留空时自动降级为 YOLO 粗筛（见 5.2） |
+
+修改 `.env` 后重启后端与 Worker 使配置生效：
+
+```bash
+scripts/start-all.sh restart     # 或 scripts/start-backend.sh stop && scripts/start-backend.sh start
+```
+
+#### 步骤 3：注册模型并启用（页面或 API）
+
+页面路径：登录 →「缺陷类别与模型」→ 新增模型版本 → 上传 `.onnx` 模型 → 点击「启用 / 灰度切换」。
+
+等价 API 示例（使用统一初始账号 `admin / admin123456`）：
+
+```bash
+# 登录获取 Cookie
+curl -sS -c /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123456"}'
+
+# 1) 登记模型版本（file 必须为 .onnx，返回 item.id，下面假设为 1）
+curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"RoadDefect-YOLO","version":"v2.3.1","file":"road_defect_v2.3.1.onnx"}'
+
+# 2) 上传 ONNX 到 MinIO（方式 A；若已用 mc 放到 models/1/road_defect_v2.3.1.onnx 可跳过）
+curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/upload \
+  -F 'file=@/path/to/road_defect_v2.3.1.onnx'
+
+# 3) 启用该版本（同时只有一个启用版本，并广播热重载）
+curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/activate \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+#### 步骤 4：自检并启动检测任务
+
+1. 单帧自检：确认 `YOLO("road_defect_v2.3.1.onnx").predict(...)` 可输出 `names` 与候选框；自定义模块模型导出要点见 `report/比较通用性的解决建议.md`。
+2. 查看 `GET /api/health`，确认「YOLO 粗筛引擎」的 `active_model_version` 为上一步启用的版本，Worker 心跳在线。
+3. 在「检测数据管理」上传图片/视频，在「巡检检测任务」创建任务并启动；页面通过 SSE 展示 7 个阶段进度。未配置 VLM 时缺陷会标记「未精细判断」，属于预期的降级行为。
+
+#### 步骤 5：自定义 Ultralytics 模型的导出注意
+
+系统仅加载 ONNX，不加载自定义 Python 模块；因此在算法训练侧完成自定义模块后，必须导出为标准 ONNX 并保证输出张量与类别元数据正确。导出失败处理、`names` 元数据、opset 与常见报错见 [`report/比较通用性的解决建议.md`](./report/比较通用性的解决建议.md)。
 
 ### 5.2 VLM 精细判断部署（OpenAI 兼容接口）
 
@@ -287,6 +378,7 @@ curl -sS "$VLM_API_BASE_URL/chat/completions" \
 对外 REST/SSE 与前端契约保持不变，只需调整后端适配层：
 
 - 独立 YOLO 服务：改 `pipeline._yolo_predictor()`、`routes/tasks.py:_weight_ready()`、`routes/system.py:health()`、`routes/models.py:upload()/activate()`，让适配器返回约定的 `Pred.boxes` / `Pred.names` 结构。
+- 自定义 Ultralytics 模块：先在训练侧导出为 ONNX 再接入（系统仅接受 `.onnx`）；导出通用方案见 `report/比较通用性的解决建议.md`。
 - 非 OpenAI 兼容 VLM：改 `pipeline._vlm_judge()` 的请求构造与响应解析，统一返回 `{"defect_type","severity","basis","confidence"}` 或 `None`。
 
 逐行调整点、格式转换总表与部署场景清单见 `report/算法接口说明.md`。
@@ -387,12 +479,13 @@ npm run check:js
 |---|---|
 | 前端仍显示「演示模式」、`meta.source="demo"` | 根目录 `.env` 中 `BACKEND_API_BASE_URL` 未设置或为空；修改后需重启 `python app.py` |
 | 登录报「用户名或密码错误」 | 使用统一初始账号 `admin` / `admin123456`（或 `.env` 中 `INIT_*_PASSWORD`、首次初始化打印的随机密码）；可通过「用户与权限」页或 `PUT /api/users/<id>/password` 重置 |
-| 任务启动报「YOLO 权重文件未上传」 | 未调用 `POST /api/models/<id>/upload` 上传 `.pt`，或 MinIO `models/<id>/` 对象不存在 |
+| 上传模型报「仅支持 ONNX 模型文件」 | 系统只允许 `.onnx` 推理，请先在训练侧导出 ONNX（见 5.1 步骤 0） |
+| 任务启动报「ONNX 模型文件未上传」 | 未调用 `POST /api/models/<id>/upload` 上传 `.onnx`，或 MinIO `models/<id>/` 对象不存在 |
 | 缺陷全部标记「未精细判断」 | `VLM_API_BASE_URL`/`VLM_API_KEY` 为空、模型不支持 `image_url`、调用超时或队列长度超过 `VLM_QUEUE_DELAY_THRESHOLD` |
 | 预测类别全部落到同一类 | 权重 `names` 与 `categories.code/name` 不一致，需调整类别字典或 `backend/pipeline.py:_map_class()` |
 | PDF 报告生成失败 | 系统缺少 `libreoffice`；可安装 LibreOffice 或改用 Excel/JSON 导出 |
 | 8080 端口被占用 | 停止旧前端进程，或 `FLASK_PORT=8090 python app.py` |
-| 显存不足 | 降低 `YOLO_IMGSZ`、`YOLO_INFER_BATCH_SIZE`，设 `YOLO_DEVICE=cpu`；VLM 改用云端/独立节点 |
+| 显存不足 | 在导出与 `.env` 中同步降低 `YOLO_IMGSZ`、降低 `YOLO_INFER_BATCH_SIZE`，设 `CUDA_VISIBLE_DEVICES=""` 强制 CPU；VLM 改用云端/独立节点 |
 
 ---
 
@@ -404,6 +497,7 @@ npm run check:js
 | [前端架构说明](./report/前端架构说明.md) | 前端文件结构、页面与代码分布、组件约定、给下一个 AI 的提示 |
 | [后端架构说明](./report/后端架构说明.md) | 后端文件结构、ORM 模型、Redis/MinIO 约定、代码分布与排错提示 |
 | [算法接口说明](./report/算法接口说明.md) | YOLO / VLM 部署接口、OpenAI 兼容协议、格式转换与需要调整的接口清单 |
+| [比较通用性的解决建议](./report/比较通用性的解决建议.md) | 自定义 Ultralytics 模型（含自定义模块）接入的 4 种通用方案、注册骨架与排查 |
 | [技术文档](./report/技术文档.md) | 系统技术栈、总体架构、API/SSE 契约、已落地业务链路 |
 | [前端说明文档](./report/前端说明文档.md) | UI 规范、组件与交互设计 |
 | [本机环境说明](./report/本机环境说明.md) | 本机实测硬件、端口、软件包与环境变量模板 |

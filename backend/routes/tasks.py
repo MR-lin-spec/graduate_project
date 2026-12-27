@@ -40,9 +40,13 @@ def _validate(body: dict, db) -> str | None:
 
 def _weight_ready(model: ModelVersion) -> bool:
     from pathlib import Path
-    if (Path(config.weights_dir) / safe_filename(model.file)).exists():
+    filename = safe_filename(model.file)
+    if not filename.lower().endswith(".onnx"):
+        return False
+    if (Path(config.weights_dir) / filename).exists():
         return True
-    return bool(model.object_key and storage.exists(model.object_key))
+    object_key = model.object_key or f"models/{model.id}/{filename}"
+    return storage.exists(object_key)
 
 
 @bp.get("/tasks")
@@ -147,7 +151,7 @@ def task_action(item_id: int):
             if not model or not model.enabled:
                 return err("YOLO 模型不可用，无法启动任务")
             if not _weight_ready(model):
-                return err("YOLO 权重文件未上传，无法启动任务")
+                return err("ONNX 模型文件未上传，无法启动任务")
             item.status, item.stage_index, item.progress, item.degraded, item.error = "parsing", 1, 5, False, ""
             item.updated_at = iso_now()
             cache.enqueue_task(item.id)

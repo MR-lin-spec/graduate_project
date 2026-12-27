@@ -92,8 +92,8 @@ def create_model():
     if not body.get("name") or not body.get("version") or not body.get("file"):
         return err("模型名称、版本与权重文件名为必填项")
     filename = safe_filename(str(body["file"]))
-    if not filename.lower().endswith(".pt"):
-        return err("模型权重必须为 .pt 文件")
+    if not filename.lower().endswith(".onnx"):
+        return err("仅支持 ONNX 模型文件（.onnx）")
     with session_scope() as db:
         item = ModelVersion(
             name=body["name"], version=body["version"], file=filename,
@@ -143,8 +143,8 @@ def upload_weights(item_id: int):
         return err("当前角色无权替换模型权重", 403)
     file = request.files.get("file")
     filename = safe_filename(file.filename if file else "")
-    if not filename.lower().endswith(".pt"):
-        return err("仅支持上传 YOLO .pt 权重文件")
+    if not filename.lower().endswith(".onnx"):
+        return err("仅支持上传 ONNX 模型文件（.onnx）")
     raw = file.read()
     if len(raw) > config.max_upload_bytes:
         return err("权重文件超过大小上限", 413)
@@ -170,8 +170,14 @@ def activate_model(item_id: int):
         target = db.get(ModelVersion, item_id)
         if not target:
             return err("模型版本不存在", 404)
-        if not target.object_key:
-            return err("该模型尚未上传 .pt 权重文件，无法启用")
+        filename = safe_filename(target.file)
+        if not filename.lower().endswith(".onnx"):
+            return err("仅支持启用 ONNX 模型（.onnx）")
+        canonical_key = f"models/{target.id}/{filename}"
+        if not target.object_key and storage.exists(canonical_key):
+            target.object_key = canonical_key
+        if not target.object_key or not storage.exists(target.object_key):
+            return err("该模型尚未上传 .onnx 模型文件，无法启用")
         previous = next((m.version for m in db.scalars(select(ModelVersion)).all() if m.enabled), "-")
         for m in db.scalars(select(ModelVersion)).all():
             m.enabled = m.id == item_id

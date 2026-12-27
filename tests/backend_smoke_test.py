@@ -136,13 +136,18 @@ def main():
     check(r.status_code == 201, "新增缺陷类别 -> 201")
     cat_id = r.get_json()["item"]["id"]
     check(client.post("/api/categories", json={"name": "坏编码", "code": "bad-code"}).status_code == 400, "类别编码非法 -> 400")
-    r = client.post("/api/models", json={"name": "Smoke-YOLO", "version": "v0.0.1", "file": "smoke.pt"})
-    check(r.status_code == 201, "登记模型版本 -> 201")
+    check(client.post("/api/models", json={"name": "Bad", "version": "v0", "file": "bad.pt"}).status_code == 400,
+          "拒绝非 ONNX 模型登记 -> 400")
+    r = client.post("/api/models", json={"name": "Smoke-YOLO", "version": "v0.0.1", "file": "smoke.onnx"})
+    check(r.status_code == 201, "登记 ONNX 模型版本 -> 201")
     model_id = r.get_json()["item"]["id"]
+    check(client.post(f"/api/models/{model_id}/upload", data={
+        "file": (io.BytesIO(b"not-a-real-onnx"), "bad.pt"),
+    }, content_type="multipart/form-data").status_code == 400, "拒绝非 ONNX 文件上传 -> 400")
     r = client.post(f"/api/models/{model_id}/upload", data={
-        "file": (io.BytesIO(b"not-a-real-weight"), "smoke.pt"),
+        "file": (io.BytesIO(b"not-a-real-onnx"), "smoke.onnx"),
     }, content_type="multipart/form-data")
-    check(r.status_code == 200 and "object_key" in r.get_json()["item"], "上传 .pt 权重至 MinIO -> 200")
+    check(r.status_code == 200 and "object_key" in r.get_json()["item"], "上传 ONNX 模型至 MinIO -> 200")
     r = client.post(f"/api/models/{model_id}/activate", json={})
     check(r.status_code == 200 and r.get_json()["item"]["enabled"], "启用/灰度切换模型 -> 200")
 
@@ -157,7 +162,7 @@ def main():
           "启动任务并写入 Redis 队列 -> 200")
 
     class FakePredictor:
-        """冒烟测试确定性候选框；真实环境由 ultralytics.YOLO 加载 .pt 权重。"""
+        """冒烟测试确定性候选框；真实环境由 ultralytics.YOLO + ONNX Runtime 加载 .onnx 模型。"""
         def predict(self, frame, **kwargs):
             class Arr(list):
                 def tolist(self):
