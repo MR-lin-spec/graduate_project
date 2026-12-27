@@ -14,7 +14,8 @@ client = redis.Redis(
     password=config.redis_password or None,
     db=config.redis_db,
     socket_connect_timeout=config.probe_timeout,
-    socket_timeout=5,
+    # BLPOP 最长阻塞 5s；socket 读取超时必须显著大于它，否则空闲轮询会周期性抛 TimeoutError
+    socket_timeout=max(15, config.probe_timeout + 10),
     decode_responses=True,
 )
 
@@ -31,7 +32,10 @@ def enqueue_task(task_id: int) -> None:
 
 
 def dequeue_task(timeout: int = 5) -> dict | None:
-    item = client.blpop(config.task_queue_key, timeout=timeout)
+    try:
+        item = client.blpop(config.task_queue_key, timeout=timeout)
+    except redis.TimeoutError:
+        return None  # 队列空闲，属于正常心跳轮询
     if not item:
         return None
     try:

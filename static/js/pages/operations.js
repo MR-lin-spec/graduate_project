@@ -14,7 +14,7 @@
             <i class="bi ${ICONS[s.name] || 'bi-server'}"></i></div>
           <div class="min-w-0 flex-grow-1"><div class="service-name">${esc(s.name)}</div>
             <div class="service-addr" title="${esc(s.detail)}">${esc(s.address)}</div></div>
-          ${UI.badge(s.status, s.status === 'online' ? '运行中' : '未运行', s.status === 'online')}
+          ${UI.badge(s.status, s.status === 'online' ? '运行中' : s.status === 'degraded' ? '降级' : '未运行', s.status === 'online')}
         </div>
       </div>`).join('');
 
@@ -41,7 +41,7 @@
       <div class="preview-metric"><span>未精细判断（VLM 降级）</span><strong class="tabular text-warning">${m.degraded_defects} 条</strong></div>
       <div class="preview-metric"><span>当前主模型版本</span><strong class="mono">${esc(m.active_model_version)}</strong></div>
       <div class="preview-metric"><span>CPU / 内存</span><strong class="tabular">${r.cpu_percent || 0}% / ${r.mem_percent || 0}%（${r.mem_used_gb || 0}/${r.mem_total_gb || 0} GB）</strong></div>
-      <div class="preview-metric"><span>GPU / CUDA</span><strong class="small">${gpu.cuda_available ? esc(gpu.device) + ' · ' + gpu.memory_mb + ' MB' : '未检测到可用 CUDA（CPU 回退）'}</strong></div>`;
+      <div class="preview-metric" title="${esc(gpu.reason || '')} ${esc(gpu.hint || '')}"><span>GPU / CUDA</span><strong class="small">${gpu.cuda_available ? esc(gpu.device) + ' · ' + gpu.memory_mb + ' MB' : '未检测到可用 CUDA（CPU 回退）' + (gpu.reason ? '：' + esc(gpu.reason.slice(0, 60)) : '')}</strong></div>`;
     document.getElementById('opsStages').innerHTML = (res.stages || []).map((s, i) => `
       <div class="preview-metric"><span>${i + 1}. ${esc(s.label)}</span><span class="small text-muted-2">${esc(s.key)}</span></div>`).join('');
 

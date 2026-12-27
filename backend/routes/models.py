@@ -158,8 +158,54 @@ def upload_weights(item_id: int):
         item.object_key = key
         item.size_mb = round(len(raw) / 1024 / 1024, 2)
         audit(db, actor_name(), "替换权重", f"{item.name} {item.version}", f"权重文件={filename} ({key})")
-        return ok(item=serialize(item), message="权重已写入对象存储；启动任务时自动加载",
+        return ok(item=serialize(item), message="ONNX 模型已写入 MinIO；启动任务时自动加载",
                   meta={"source": "mysql"})
+
+
+@bp.get("/models/objects")
+def list_model_objects():
+    """列出 MinIO 中已有的 .onnx 对象，供前端直接选择绑定。"""
+    objects = [o for o in storage.list_objects("models/") if o["file"].lower().endswith(".onnx")]
+    return ok(items=objects, meta={"source": "minio"})
+
+
+@bp.post("/models/<int:item_id>/bind")
+def bind_existing_object(item_id: int):
+    """直接绑定 MinIO 中已存在的 .onnx 对象，无需重复上传本地文件。"""
+    if not check_action_permission(current_user(), "替换权重"):
+        return err("当前角色无权绑定模型权重", 403)
+    object_key = str(json_body().get("object_key") or "").replace("\\", "/").lstrip("/")
+    if ".." in object_key.split("/") or not object_key.lower().endswith(".onnx") or not storage.exists(object_key):
+        return err("所选 MinIO 对象不存在或不是 .onnx 文件")
+    with session_scope() as db:
+        item = db.get(ModelVersion, item_id)
+        if not item:
+            return err("模型版本不存在", 404)
+        item.object_key = object_key
+        item.file = object_key.rsplit("/", 1)[-1]
+        try:
+            item.size_mb = round(storage.client.stat_object(config.minio_bucket, object_key).size / 1024 / 1024, 2)
+        except Exception:  # noqa: BLE001
+            pass
+        audit(db, actor_name(), "绑定已有模型", f"{item.name} {item.version}", f"绑定对象={object_key}")
+        return ok(item=serialize(item), message=f"已绑定 MinIO 对象 {object_key}",
+                  meta={"source": "mysql"})
+
+
+@bp.post("/models/<int:item_id>/deactivate")
+def deactivate_model(item_id: int):
+    """停用当前主版本（不删除记录），以便删除或切换其它版本。"""
+    if not check_action_permission(current_user(), "灰度切换"):
+        return err("当前角色无权停用模型版本", 403)
+    with session_scope() as db:
+        item = db.get(ModelVersion, item_id)
+        if not item:
+            return err("模型版本不存在", 404)
+        item.enabled = False
+        item.is_gray = False
+        audit(db, actor_name(), "停用模型", f"{item.name} {item.version}", "主版本已停用，需重新启用后才能执行任务")
+        cache.broadcast_reload("YOLO Worker", f"停用模型版本 {item.version}")
+        return ok(item=serialize(item), meta={"source": "mysql"})
 
 
 @bp.post("/models/<int:item_id>/activate")

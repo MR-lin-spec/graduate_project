@@ -150,6 +150,13 @@ def main():
     check(r.status_code == 200 and "object_key" in r.get_json()["item"], "上传 ONNX 模型至 MinIO -> 200")
     r = client.post(f"/api/models/{model_id}/activate", json={})
     check(r.status_code == 200 and r.get_json()["item"]["enabled"], "启用/灰度切换模型 -> 200")
+    check(client.get("/api/version").get_json().get("inference") == "onnx_only", "运行时版本标识 inference=onnx_only")
+    objects = client.get("/api/models/objects").get_json()["items"]
+    check(any("smoke.onnx" in o["object_key"] for o in objects), "MinIO 已有 ONNX 对象列表 -> 200")
+    check(client.post(f"/api/models/{model_id}/bind", json={"object_key": f"models/{model_id}/smoke.onnx"}).status_code == 200,
+          "直接绑定已有 MinIO 对象 -> 200")
+    check(client.post(f"/api/models/{model_id}/deactivate", json={}).status_code == 200, "停用模型版本 -> 200")
+    check(client.post(f"/api/models/{model_id}/activate", json={}).status_code == 200, "重新启用模型版本 -> 200")
 
     print("[4/9] 任务调度与真实推理管线（无权重时降级）")
     r = client.post("/api/tasks", json={

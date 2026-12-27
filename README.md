@@ -248,7 +248,16 @@ model.export(format="onnx", imgsz=640, opset=17, simplify=False)
 - 单帧自检：`YOLO("best.onnx").predict(cv2.imread("sample.jpg"), imgsz=640, verbose=False)` 能正常输出 `boxes`。
 - **自定义 Ultralytics 模块的处理**：导出后 ONNX 已固化网络结构，部署端不再需要自定义 Python 类；导出失败（不支持的算子、动态 shape、`names` 丢失等）见 [`report/比较通用性的解决建议.md`](./report/比较通用性的解决建议.md)。
 
-#### 步骤 1：MinIO 上要做什么（一句话：放一个 `.onnx` 文件即可）
+#### 步骤 1：区分「数据库登记」与「本地文件上传」
+
+页面上看起来都是「模型」，实际是**两个完全不同的动作**，请按顺序做：
+
+| 顺序 | 页面按钮 / 操作 | 数据去哪 | 对应 API | 说明 |
+|---|---|---|---|---|
+| 1 | 「+ 新建模型版本」→ 填写名称、版本、ONNX 文件名 → 保存 | **只写 MySQL**（`models` 表元数据） | `POST /api/models` | **不上传任何文件**，仅登记一条版本记录；保存后列表里出现的数字 ID（如 `1`）就是 `<模型ID>` |
+| 2 | 在该行点击「上传 / 选择 ONNX」 | **二选一**：① 从**本地磁盘**上传 `.onnx` 到 MinIO；② 若 MinIO/数据库已有 `.onnx` 对象，**直接在下拉框选择绑定**，无需重复上传 | ① `POST /api/models/<id>/upload`<br>② `GET /api/models/objects` + `POST /api/models/<id>/bind` | 两种方式都会把 `models.object_key` 回写 MySQL；Worker 首次推理时从 MinIO 下载到 `YOLO_WEIGHTS_DIR` 本地缓存 |
+| 3 | 「灰度切换 / 启用」 | 更新 MySQL `models.enabled`，经 Redis 广播热重载 | `POST /api/models/<id>/activate` | 使该版本成为唯一启用模型 |
+| 4 | 「停用」 | 将 `models.enabled` 置为 `False` | `POST /api/models/<id>/deactivate` | 启用中的模型不可删除，需先停用再删除或切换其它版本 |
 
 后端在 MinIO 中只读取一个固定位置的对象：
 
@@ -257,31 +266,53 @@ model.export(format="onnx", imgsz=640, opset=17, simplify=False)
 对象：models/<模型ID>/<登记文件名>.onnx
 ```
 
-- `<模型ID>`：在「缺陷类别与模型」页新增模型版本后，列表里该行显示的**数字 ID**（例如 `1`）；调用 API 时是 `POST /api/models` 返回的 `item.id`。
-- `<登记文件名>.onnx`：新增模型时表单里填写的**权重文件名**字段 `file`（例如 `road_defect_v2.3.1.onnx`）。
+- `<模型ID>`：第 1 步登记后列表中的数字 ID（例如 `1`），或 `POST /api/models` 返回的 `item.id`。
+- `<登记文件名>.onnx`：第 1 步表单中填写的 `file` 字段（例如 `road_defect_v2.3.1.onnx`），需与第 2 步上传的本地文件名一致。
 
-| 页面 / API 字段 | MinIO 对象路径（示例 ID=1） | 数据库字段 | Worker 本地缓存 |
+| 第 1 步表单字段（MySQL） | 第 2 步上传后（MinIO 对象路径，示例 ID=1） | 回写数据库字段 | Worker 本地缓存 |
 |---|---|---|---|
 | `file=road_defect_v2.3.1.onnx` | `graduate-video/models/1/road_defect_v2.3.1.onnx` | `models.object_key` | `YOLO_WEIGHTS_DIR/road_defect_v2.3.1.onnx` |
 
-**方式 A（推荐，完全不用手工操作 MinIO）**：通过页面上传，后端自动放好对象并写入数据库。
+> **如果保存或上传时仍提示「必须为 .pt 文件」/「仅支持上传 YOLO .pt 权重文件」**：说明运行的进程还是**旧代码**，按下面顺序排查：
+> 1. 前端演示模式：确认根目录 `.env` 中有 `BACKEND_API_BASE_URL=http://127.0.0.1:8081`，重启前端（`scripts/start-all.sh restart` 或 `python app.py`），页面右上角应为「数据直连」且响应 `meta.source="mysql"`。
+> 2. 后端旧进程占用 8081：修改代码后未重启后端，或端口仍被旧后端进程占用。执行 `scripts/start-backend.sh stop`，若仍提示端口占用则 `fuser -k -n tcp 8081`，再 `scripts/start-backend.sh start`；然后用 `curl -sS -b /tmp/rdi.cookie http://127.0.0.1:8081/api/version` 验证返回 `"inference": "onnx_only"`。
 
-1. 确认系统已启动：`scripts/start-all.sh start`，浏览器打开 `http://127.0.0.1:8080`，用 `admin / admin123456` 登录。
-2. 进入「缺陷类别与模型」→ 点击新增模型，填写：名称 `RoadDefect-YOLO`、版本 `v2.3.1`、权重文件名 `road_defect_v2.3.1.onnx` → 保存。列表里新增的记录即为 `<模型ID>`（假设是 `1`）。
-3. 在该行点击「上传权重」，选择本地的 `road_defect_v2.3.1.onnx` 文件。后端会把它写入 MinIO `graduate-video/models/1/road_defect_v2.3.1.onnx` 并记录 `models.object_key` 和审计日志。
-4. 点击「启用 / 灰度切换」，此时该版本成为唯一启用的模型。
+**方式 A（推荐，完全不用手工操作 MinIO）**：通过页面完成上述 1→2→3 三步。
 
-等价 API 示例（ID 请换成你实际得到的数字）：
+1. 确认系统已启动：`scripts/start-all.sh start`，浏览器打开 `http://127.0.0.1:8080`，用 `admin / admin123456` 登录，确认右上角为「数据直连」。
+2. 「+ 新建模型版本」：填写名称 `RoadDefect-YOLO`、版本 `v2.3.1`、ONNX 文件名 `road_defect_v2.3.1.onnx` → 保存。**此时仅写入 MySQL，MinIO 里还没有文件**，记下新行的数字 ID（假设是 `1`）。
+3. 在该行点击「上传 / 选择 ONNX」：
+   - 若本地有文件，选「从本地上传 .onnx 文件」并选择 `road_defect_v2.3.1.onnx` → 后端写入 MinIO `graduate-video/models/1/road_defect_v2.3.1.onnx`；
+   - 若数据库/MinIO 中已有 `.onnx` 对象（例如 `weights/rdd2022.onnx` 已放入 MinIO），选「从 MinIO 已有对象中选择」并在下拉框直接选中 → 后端调用 `POST /api/models/1/bind` 绑定，无需重复上传。
+   两种方式都会回写 `models.object_key` 与审计日志。
+4. 点击「灰度切换 / 启用」，此时该版本成为唯一启用的模型；需要删除或换版本时先点「停用」（`POST /api/models/<id>/deactivate`），因为启用中的模型禁止删除。
+
+等价 API 示例（ID 请换成你实际得到的数字，注意三步注释）：
 
 ```bash
 curl -sS -c /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/login \
   -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin123456"}'
+
+# 1) 仅写 MySQL 元数据（不上传文件），file 必须为 .onnx，返回 item.id
 curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models \
   -H 'Content-Type: application/json' \
   -d '{"name":"RoadDefect-YOLO","version":"v2.3.1","file":"road_defect_v2.3.1.onnx"}'
+
+# 2) 从本地磁盘上传 .onnx 文件到 MinIO，并回写 object_key
 curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/upload \
   -F 'file=@/path/to/road_defect_v2.3.1.onnx'
+
+# 3) 更新 MySQL enabled 并广播热重载
 curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/activate \
+  -H 'Content-Type: application/json' -d '{}'
+
+# 若 MinIO 已有 .onnx，可跳过第 2 步，直接列出并选择绑定：
+curl -sS -b /tmp/rdi.cookie http://127.0.0.1:8080/api/models/objects
+curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/bind \
+  -H 'Content-Type: application/json' -d '{"object_key":"models/1/rdd2022.onnx"}'
+
+# 停用（删除前必须先停用）
+curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/deactivate \
   -H 'Content-Type: application/json' -d '{}'
 ```
 
@@ -361,31 +392,9 @@ print('imgsz=', config.yolo_imgsz, 'weights_dir=', config.weights_dir,
 scripts/start-all.sh restart     # 或 scripts/start-backend.sh stop && scripts/start-backend.sh start
 ```
 
-#### 步骤 3：注册模型并启用（页面或 API）
+#### 步骤 3：注册模型并启用
 
-页面路径：登录 →「缺陷类别与模型」→ 新增模型版本 → 上传 `.onnx` 模型 → 点击「启用 / 灰度切换」。
-
-等价 API 示例（使用统一初始账号 `admin / admin123456`）：
-
-```bash
-# 登录获取 Cookie
-curl -sS -c /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/login \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin123456"}'
-
-# 1) 登记模型版本（file 必须为 .onnx，返回 item.id，下面假设为 1）
-curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"RoadDefect-YOLO","version":"v2.3.1","file":"road_defect_v2.3.1.onnx"}'
-
-# 2) 上传 ONNX 到 MinIO（方式 A；若已用 mc 放到 models/1/road_defect_v2.3.1.onnx 可跳过）
-curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/upload \
-  -F 'file=@/path/to/road_defect_v2.3.1.onnx'
-
-# 3) 启用该版本（同时只有一个启用版本，并广播热重载）
-curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/activate \
-  -H 'Content-Type: application/json' -d '{}'
-```
+按步骤 1 的三步顺序执行即可（①「+ 新建模型版本」写 MySQL → ②「上传 ONNX」把本地文件写入 MinIO → ③「灰度切换」启用），等价 `curl` 命令见步骤 1 中的 API 示例；若用 `bin/mc` 手工放入 MinIO，见步骤 1 的方式 B。
 
 #### 步骤 4：自检并启动检测任务
 
@@ -482,14 +491,45 @@ python app.py
 cd /home/yf/mnt/data/graduate/graduate_project
 conda activate yolomaster
 
-scripts/start-all.sh start       # 一键启动全链路（默认前端 8080、后端 8081）
-scripts/start-all.sh status      # 查看各服务与进程状态
+scripts/start-all.sh start       # 一键启动全链路，并在终端实时显示请求追踪与 Worker 日志
+scripts/start-all.sh start --force      # 启动前清理 8080/8081 上残留的旧进程
+scripts/start-all.sh start --foreground # 关闭终端/Ctrl+C 时自动停止应用服务并释放端口
+scripts/start-all.sh logs [web|api|worker] # 重新连接终端实时日志（Ctrl+C 仅退出跟踪）
+scripts/start-all.sh status      # 查看各服务、Worker 心跳、后端版本、GPU/CUDA 诊断与端口占用
 scripts/start-all.sh restart     # 重启应用服务
 scripts/start-all.sh stop        # 停止前端/后端/Worker，保留数据库与中间件
 scripts/start-all.sh stop --infra# 同时停止 MySQL/Redis/MediaMTX/MinIO（保留数据卷）
+scripts/start-all.sh cleanup-ports      # 清理 8080/8081 上非本脚本管理的残留进程
 ```
 
-常用覆盖方式：`FLASK_PORT=8090 scripts/start-all.sh start`（前端端口冲突时）、`PYTHON=/path/to/python scripts/start-all.sh start`（非 Conda 环境）。日志统一在 `logs/`（`infra-start.log`、`backend-api.log`、`backend-worker.log`、`frontend.log`），PID 在 `infra/*.pid`。
+常用覆盖方式：`FLASK_PORT=8090 scripts/start-all.sh start`（前端端口冲突时）、`scripts/start-all.sh start --no-follow`（不占用终端跟踪日志）、`PYTHON=/path/to/python scripts/start-all.sh start`（非 Conda 环境）。
+
+### 端口管理与热插拔
+
+| 端口 | 归属 | 启动 / 释放命令 |
+|---|---|---|
+| 8080 | 前端 Flask | `start-web` / `stop-web` / `restart-web` |
+| 8081 | 后端 Flask API | `start-api` / `stop-api` / `restart-api` |
+| （无端口） | Redis 队列 Worker | `start-worker` / `stop-worker` / `restart-worker` |
+| 3306 / 6379 | MySQL / Redis | `infra/start-infra.sh`；`stop --infra` 停止（数据卷保留） |
+| 9000 / 9001 | MinIO API / Console | `infra/start-minio.sh`；`stop --infra` 停止（数据保留） |
+| 8554 / 8888 / 8889 / 9997 | MediaMTX | `infra/start-infra.sh`；`stop --infra` 停止 |
+
+- **代码变更自动重启**：启动脚本对 `backend/**/*.py` 与前端 `app.py`/`config.py`/`demo_data.py`/`static/js`/`templates` 计算指纹并保存在 `infra/*.hash`；下次执行 `scripts/start-all.sh start` 时若发现代码变化，会自动重启对应组件，避免旧版 Worker/后端继续占用端口或按旧规则校验（这正是上一次 Redis 超时堆栈反复出现的原因）。
+- **热插拔**：可单独 `restart-worker`（不动 API/前端）、`restart-api`、`restart-web`；`logs worker` 只看 Worker 日志。
+- **端口释放说明**：关闭浏览器网页只会断开浏览连接，不会关闭服务器进程；要让 8080/8081 释放，请按 `Ctrl+C` 退出 `--foreground` 模式，或执行 `scripts/start-all.sh stop` / `stop-web` / `stop-api`；残留旧进程可用 `cleanup-ports` 或 `start --force` 清理。
+
+**调试日志**：所有前端代理请求与后端处理都带时间戳写入 `logs/api-trace.log` 并实时打印到终端：
+
+```text
+[10:12:03.120] [WEB] → POST /api/tasks/1/action  [目标: http://127.0.0.1:8081]
+[10:12:03.120] [WEB]   请求体: {"action": "start"}
+[10:12:03.125] [API] → POST /api/tasks/1/action
+[10:12:03.140] [API] ← POST /api/tasks/1/action -> 200 (15ms, user=admin)
+[10:12:03.146] [WEB] ← POST /api/tasks/1/action -> 200 (26ms)
+```
+
+`[WEB]` 为前端发来的指令，`[API]` 为后端实际处理；出错时还会记录后端错误响应正文。Worker 阶段执行日志在 `logs/backend-worker.log`，其余日志在 `logs/`（`infra-start.log`、`backend-api.log`、`frontend.log`），PID 在 `infra/*.pid`。任务若卡在「等待调度」，先看 `logs/backend-worker.log` 与 `scripts/start-all.sh status` 中的 Worker 心跳。
 
 首次启动前可在根目录 `.env` 中填写 `INIT_ADMIN_PASSWORD`、`VLM_API_BASE_URL`、`VLM_API_KEY`、`VLM_MODEL`；默认账号密码见 3.5 节，算法接入见第 5 章与 `report/算法接口说明.md`。
 
@@ -541,12 +581,16 @@ npm run check:js
 |---|---|
 | 前端仍显示「演示模式」、`meta.source="demo"` | 根目录 `.env` 中 `BACKEND_API_BASE_URL` 未设置或为空；修改后需重启 `python app.py` |
 | 登录报「用户名或密码错误」 | 使用统一初始账号 `admin` / `admin123456`（或 `.env` 中 `INIT_*_PASSWORD`、首次初始化打印的随机密码）；可通过「用户与权限」页或 `PUT /api/users/<id>/password` 重置 |
+| 上传模型报「仅支持上传 YOLO .pt 权重文件」或「模型权重必须为 .pt 文件」 | 运行的仍是旧版进程：前端演示模式请设置 `BACKEND_API_BASE_URL` 并重启前端；后端 8081 被旧进程占用请停止旧进程并重启后端，用 `GET /api/version` 确认 `"inference": "onnx_only"` |
 | 上传模型报「仅支持 ONNX 模型文件」 | 系统只允许 `.onnx` 推理，请先在训练侧导出 ONNX（见 5.1 步骤 0） |
+| 删除模型报「请先停用该模型再删除」 | 启用中的模型不可删除，先点列表行「停用」（`POST /api/models/<id>/deactivate`）再删除 |
 | 任务启动报「ONNX 模型文件未上传」 | 未调用 `POST /api/models/<id>/upload` 上传 `.onnx`，或 MinIO `models/<id>/` 对象不存在 |
 | 缺陷全部标记「未精细判断」 | `VLM_API_BASE_URL`/`VLM_API_KEY` 为空、模型不支持 `image_url`、调用超时或队列长度超过 `VLM_QUEUE_DELAY_THRESHOLD` |
 | 预测类别全部落到同一类 | 权重 `names` 与 `categories.code/name` 不一致，需调整类别字典或 `backend/pipeline.py:_map_class()` |
 | PDF 报告生成失败 | 系统缺少 `libreoffice`；可安装 LibreOffice 或改用 Excel/JSON 导出 |
 | 8080 端口被占用 | 停止旧前端进程，或 `FLASK_PORT=8090 python app.py` |
+| 任务卡在「等待调度」 | Redis 队列有任务但 Worker 未消费；运行 `scripts/start-all.sh status` 看 Worker 心跳，查看 `logs/backend-worker.log`，确认 `scripts/start-backend.sh start` 成功且 8081 无旧后端占用 |
+| 网页「运行监控」检测不到 CUDA | `/api/health` 现在同时探测 `torch.cuda` 与 `nvidia-smi` 并给出原因（`gpu.reason` / `gpu.hint`）。若 `nvidia-smi` 报「couldn't communicate with the NVIDIA driver」，说明当前服务进程命名空间无法访问 NVIDIA 驱动（例如容器/沙箱未挂载 `/dev/nvidia*`），需在宿主机或 GPU 容器中运行服务；PyTorch 编译 CUDA 版本与驱动不匹配时同样会回退 CPU。CPU 回退不影响 ONNX 推理，只是速度较慢 |
 | 显存不足 | 在导出与 `.env` 中同步降低 `YOLO_IMGSZ`、降低 `YOLO_INFER_BATCH_SIZE`，设 `CUDA_VISIBLE_DEVICES=""` 强制 CPU；VLM 改用云端/独立节点 |
 
 ---
@@ -559,7 +603,7 @@ npm run check:js
 | [前端架构说明](./report/前端架构说明.md) | 前端文件结构、页面与代码分布、组件约定、给下一个 AI 的提示 |
 | [后端架构说明](./report/后端架构说明.md) | 后端文件结构、ORM 模型、Redis/MinIO 约定、代码分布与排错提示 |
 | [算法接口说明](./report/算法接口说明.md) | YOLO / VLM 部署接口、OpenAI 兼容协议、格式转换与需要调整的接口清单 |
-| [比较通用性的解决建议](./report/比较通用性的解决建议.md) | 自定义 Ultralytics 模型（含自定义模块）接入的 4 种通用方案、注册骨架与排查 |
+| [比较通用性的解决建议](./report/比较通用性的解决建议.md) | 自定义 Ultralytics 模型（含自定义模块）导出 ONNX 的通用方案、参数与排查 |
 | [技术文档](./report/技术文档.md) | 系统技术栈、总体架构、API/SSE 契约、已落地业务链路 |
 | [前端说明文档](./report/前端说明文档.md) | UI 规范、组件与交互设计 |
 | [本机环境说明](./report/本机环境说明.md) | 本机实测硬件、端口、软件包与环境变量模板 |

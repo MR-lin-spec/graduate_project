@@ -54,7 +54,7 @@ STATIC = [
 
 GET_APIS = [
     "/api/session", "/api/dashboard", "/api/dashboard?range=7d", "/api/health",
-    "/api/datasets", "/api/categories", "/api/models", "/api/models/compare?ids=1,2",
+    "/api/datasets", "/api/categories", "/api/models", "/api/models/objects", "/api/models/compare?ids=1,2",
     "/api/vlm-prompt", "/api/tasks", "/api/tasks/1/progress", "/api/defects",
     "/api/preview?data_id=1", "/api/standards", "/api/standards/rules",
     "/api/reports", "/api/reports/export?format=csv", "/api/reports/export?format=json",

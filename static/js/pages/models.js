@@ -55,11 +55,12 @@
         <td class="small text-muted-2 nowrap">${UI.fmtTime(m.created_at)}</td>
         <td>${UI.badge(m.enabled ? 'enabled' : 'disabled')}${m.is_gray ? UI.badge('waiting', '灰度') : ''}</td>
         <td><div class="table-actions">
-          <button class="btn btn-outline-primary btn-sm" data-model-act="upload">替换权重</button>
-          <button class="btn btn-light-border btn-sm" data-model-act="activate">${m.enabled ? '当前主版本' : '灰度切换'}</button>
+          <button class="btn btn-outline-primary btn-sm" data-model-act="upload">上传 / 选择 ONNX</button>
+          ${m.enabled ? `<button class="btn btn-light-border btn-sm" data-model-act="deactivate">停用</button>`
+            : `<button class="btn btn-light-border btn-sm" data-model-act="activate">灰度切换</button>`}
           <button class="btn btn-danger-soft btn-sm" data-model-act="delete">删除</button>
         </div></td>
-      </tr>`).join('') : UI.emptyRow(8, '暂无模型版本', '登记 YOLO 权重版本后即可用于检测任务');
+      </tr>`).join('') : UI.emptyRow(8, '暂无模型版本', '先登记 ONNX 模型版本（数据库），再上传本地 .onnx 文件到 MinIO');
     UI.pagination({ barId: 'model', page: st.page, pageSize: st.pageSize, total: st.total,
       onChange: (p, ps) => { st.page = p; st.pageSize = ps; loadModels(); } });
   }
@@ -91,14 +92,15 @@
 
   function openModelForm() {
     UI.openModal({
-      title: '登记模型版本', icon: 'bi bi-box-arrow-in-up',
+      title: '登记模型版本（写入 MySQL 元数据）', icon: 'bi bi-box-arrow-in-up',
       body: `<form id="modelForm"><div class="row">
         ${field('模型名称', 'name', 'RoadDefect-YOLO', { required: true })}
         ${field('版本号', 'version', '', { required: true, placeholder: 'v2.5.0' })}
-        ${field('权重文件名', 'file', '', { required: true, placeholder: 'road_defect_v250.pt' })}
+        ${field('ONNX 文件名', 'file', '', { required: true, placeholder: 'road_defect_v250.onnx', help: '须以 .onnx 结尾，与后续上传的文件同名' })}
         ${field('参数量', 'params', '3.01M')}
         ${field('模型大小 (MB)', 'size_mb', '11.8', { type: 'number', step: '0.1' })}
         <div class="col-12 mb-3">${field('备注', 'note', '', { type: 'textarea' })}</div>
+        <div class="col-12"><div class="form-text-help">此处仅登记版本信息到数据库，不上传文件。保存后点击「上传 / 选择 ONNX」：可从本地上传，若数据库/MinIO 中已有 .onnx 对象也可直接选择绑定，无需重复上传；最后「灰度切换」启用。</div></div>
       </div></form>`,
       onSubmit: async (c) => {
         const f = c.querySelector('#modelForm');
@@ -133,20 +135,48 @@
     if (!m) return;
     const act = btn.dataset.modelAct;
     if (act === 'upload') {
+      const resObj = await API.get('/api/models/objects');
+      const objects = (resObj && resObj.items) || [];
+      const options = objects.length
+        ? objects.map((o) => `<option value="${esc(o.object_key)}">${esc(o.object_key)}（${o.size_mb} MB）</option>`).join('')
+        : '<option value="">MinIO 中暂无 .onnx 对象</option>';
       UI.openModal({
-        title: `替换权重 · ${m.name} ${m.version}`, icon: 'bi bi-upload', size: 'md', submitText: '上传',
-        body: `<form id="weightForm"><label class="form-label">YOLO 权重<span class="req">*</span></label>
-          <input class="form-control" type="file" name="file" accept=".pt" required>
-          <div class="form-text-help mt-2">仅接受 .pt 文件；低显存设备建议使用轻量化模型。</div></form>`,
+        title: `上传 / 选择 ONNX · ${m.name} ${m.version}`, icon: 'bi bi-upload', size: 'md', submitText: '确认',
+        body: `<form id="weightForm">
+          <div class="form-text-help mb-3">如果数据库/MinIO 中已有 .onnx 模型，可直接选择绑定（无需重复上传）；否则从本地磁盘选择文件上传到 MinIO。</div>
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="radio" name="src" id="srcLocal" value="local" ${objects.length ? '' : 'checked'}>
+            <label class="form-check-label" for="srcLocal">从本地上传 .onnx 文件（写入 MinIO models/${m.id}/）</label>
+          </div>
+          <input class="form-control mb-3" type="file" name="file" accept=".onnx" id="onnxFileInput">
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="radio" name="src" id="srcMinio" value="minio" ${objects.length ? 'checked' : 'disabled'}>
+            <label class="form-check-label" for="srcMinio">从 MinIO 已有对象中选择（${objects.length} 个）</label>
+          </div>
+          <select class="form-select" name="object_key" id="onnxObjectSelect" ${objects.length ? '' : 'disabled'}>${options}</select>
+        </form>`,
         onSubmit: async (c) => {
-          const file = c.querySelector('input[type=file]').files[0];
-          if (!file) { UI.toast('请选择 .pt 文件', 'warning'); return false; }
+          const src = c.querySelector('input[name=src]:checked').value;
+          if (src === 'minio') {
+            const object_key = c.querySelector('#onnxObjectSelect').value;
+            if (!object_key) { UI.toast('请选择 MinIO 中的 .onnx 对象', 'warning'); return false; }
+            const res = await API.post(`/api/models/${m.id}/bind`, { object_key });
+            if (res) { UI.toast(res.message || '已绑定已有 ONNX 对象'); loadModels(); }
+            return !!res;
+          }
+          const file = c.querySelector('#onnxFileInput').files[0];
+          if (!file) { UI.toast('请选择 .onnx 文件', 'warning'); return false; }
           const fd = new FormData(); fd.append('file', file);
           const res = await API.request(`/api/models/${m.id}/upload`, { method: 'POST', body: fd });
-          if (res) { UI.toast(res.message || '权重已替换'); loadModels(); }
+          if (res) { UI.toast(res.message || 'ONNX 模型已上传至 MinIO'); loadModels(); }
           return !!res;
         },
       });
+    } else if (act === 'deactivate') {
+      const ok = await UI.confirm({ title: '停用模型版本', message: `停用 ${m.version} 后需重新启用才能执行检测任务，是否继续？`, confirmText: '停用' });
+      if (!ok) return;
+      const res = await API.post(`/api/models/${m.id}/deactivate`, {});
+      if (res) { UI.toast(`${m.version} 已停用`); loadModels(); }
     } else if (act === 'activate') {
       if (m.enabled) { UI.toast('该版本已是当前主版本', 'info'); return; }
       const ok = await UI.confirm({ title: '灰度切换模型版本', message: `将主版本切换为 ${m.version}？操作将记录审计日志。`, confirmText: '切换' });

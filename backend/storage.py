@@ -66,3 +66,21 @@ def exists(object_key: str) -> bool:
         return True
     except S3Error:
         return False
+
+
+def list_objects(prefix: str = "") -> list[dict]:
+    """列出桶内指定前缀的对象，用于前端直接选择已有模型文件。"""
+    items = []
+    try:
+        for obj in client.list_objects(config.minio_bucket, prefix=prefix, recursive=True):
+            if obj.is_dir:
+                continue
+            items.append({
+                "object_key": obj.object_name,
+                "file": obj.object_name.rsplit("/", 1)[-1],
+                "size_mb": round((obj.size or 0) / 1024 / 1024, 2),
+                "last_modified": obj.last_modified.isoformat() if obj.last_modified else "",
+            })
+    except S3Error:
+        return []
+    return items

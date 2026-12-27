@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -72,17 +73,48 @@ def _ffmpeg_version() -> tuple[bool, str]:
 
 
 def _gpu_info() -> dict:
+    """多路径探测 GPU/CUDA：torch CUDA、nvidia-smi、驱动可见性，给出不可用原因。"""
+    info = {
+        "cuda_available": False, "device_count": 0, "torch_version": "",
+        "torch_cuda_compiled": "", "cuda_visible_devices": os.getenv("CUDA_VISIBLE_DEVICES", ""),
+        "nvidia_smi_ok": False, "nvidia_smi_detail": "", "device": "", "memory_mb": 0,
+        "reason": "", "hint": "",
+    }
     try:
         import torch
-        info = {"cuda_available": bool(torch.cuda.is_available()), "device_count": torch.cuda.device_count(),
-                "torch_version": torch.__version__, "device": "", "memory_mb": 0}
+        info["torch_version"] = torch.__version__
+        info["torch_cuda_compiled"] = torch.version.cuda or ""
+        info["cuda_available"] = bool(torch.cuda.is_available())
+        info["device_count"] = torch.cuda.device_count()
         if info["cuda_available"]:
             info["device"] = torch.cuda.get_device_name(0)
             info["memory_mb"] = round(torch.cuda.get_device_properties(0).total_memory / 1024 / 1024)
-        return info
     except Exception as exc:  # noqa: BLE001
-        return {"cuda_available": False, "device_count": 0, "torch_version": "",
-                "device": "", "memory_mb": 0, "error": f"运行时探测不可用：{type(exc).__name__}"}
+        info["reason"] = f"torch CUDA 初始化异常：{type(exc).__name__}: {exc}"
+
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=config.probe_timeout,
+        )
+        if out.returncode == 0 and out.stdout.strip():
+            info["nvidia_smi_ok"] = True
+            info["nvidia_smi_detail"] = out.stdout.strip().splitlines()[0]
+            if not info["cuda_available"]:
+                info["device"] = info["nvidia_smi_detail"].split(",")[0].strip()
+        else:
+            info["nvidia_smi_detail"] = (out.stderr or out.stdout or "nvidia-smi 无输出").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        info["nvidia_smi_detail"] = f"nvidia-smi 探测失败：{type(exc).__name__}: {exc}"
+
+    if not info["cuda_available"]:
+        if info["nvidia_smi_ok"]:
+            info["reason"] = info["reason"] or "nvidia-smi 可见 GPU，但 CUDA 运行时不可用（驱动/容器命名空间/CUDA 版本不匹配）"
+            info["hint"] = "请确认服务运行在可访问 /dev/nvidia* 的宿主机或 GPU 容器，且驱动与 PyTorch CUDA 版本兼容；当前 ONNX Runtime 自动回退 CPU"
+        else:
+            info["reason"] = info["reason"] or f"驱动不可达：{info['nvidia_smi_detail'][:160]}"
+            info["hint"] = f"PyTorch 编译 CUDA {info['torch_cuda_compiled'] or '未知'}；当前进程无法与 NVIDIA 驱动通信，ONNX Runtime 使用 CPUExecutionProvider"
+    return info
 
 
 def _resource_info() -> dict:
@@ -94,6 +126,12 @@ def _resource_info() -> dict:
                 "mem_total_gb": round(vm.total / 1024 ** 3, 1)}
     except Exception:  # noqa: BLE001
         return {"cpu_percent": 0, "cpu_count": 0, "mem_percent": 0, "mem_used_gb": 0, "mem_total_gb": 0}
+
+
+@bp.get("/version")
+def version_info():
+    return ok(name="road-defect-inspection-backend", version="2.2.0-onnx",
+              inference="onnx_only", updated_at=iso_now(), meta={"source": "mysql"})
 
 
 @bp.get("/dashboard")
@@ -172,6 +210,14 @@ def health():
     ]
     services = [{"name": n, "address": a, "status": "online" if ok_ else "offline", "detail": d}
                 for n, a, ok_, d in checks]
+    gpu = _gpu_info()
+    services.append({
+        "name": "GPU / CUDA",
+        "address": gpu["device"] or f"torch CUDA {gpu['torch_cuda_compiled'] or '未知'}",
+        "status": "online" if gpu["cuda_available"] else "degraded" if gpu["nvidia_smi_ok"] else "offline",
+        "detail": (gpu["device"] + " · " + gpu["nvidia_smi_detail"]) if gpu["cuda_available"]
+                  else (gpu["reason"] + "；" + gpu["hint"]),
+    })
     db = get_session()
     active_model = db.scalars(select(ModelVersion).where(ModelVersion.enabled.is_(True))).first()
     degraded_defects = sum(1 for d in db.scalars(select(Defect)).all() if d.degraded)
@@ -202,7 +248,7 @@ def health():
             "queue_length": queue, "vlm_degraded": vlm_degraded, "degraded_defects": degraded_defects,
             "active_model_version": active_model.version if active_model else "-",
             "concurrency": config.yolo_batch_size, "worker_alive": worker,
-            "gpu": _gpu_info(), "resource": _resource_info(),
+            "gpu": gpu, "resource": _resource_info(),
         },
         "stages": [{"key": k, "label": label} for k, label in STAGES],
         "meta": {"source": "mysql", "updated_at": iso_now(),

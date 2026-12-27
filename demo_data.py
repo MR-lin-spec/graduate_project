@@ -125,19 +125,19 @@ def build_demo_store() -> dict:
     ]
 
     models = [
-        {"id": 1, "name": "RoadDefect-YOLO", "version": "v2.3.1", "file": "road_defect_v231.pt",
+        {"id": 1, "name": "RoadDefect-YOLO", "version": "v2.3.1", "file": "road_defect_v231.onnx",
          "params": "3.01M", "size_mb": 11.8, "map50": 0.872, "precision": 0.891, "recall": 0.836,
          "fps": 42.5, "latency_ms": 23.5, "vlm_agreement": 0.914, "gpu_mem_mb": 860,
          "enabled": True, "is_gray": False, "created_at": _iso(60 * 24 * 20),
          "prompt_template": "你是道路工程巡检专家，请依据《公路技术状况评定标准》判断候选缺陷类别、严重度并给出判定依据。",
          "note": "生产主版本，轻量化 n 结构，适配低显存设备"},
-        {"id": 2, "name": "RoadDefect-YOLO", "version": "v2.4.0-rc1", "file": "road_defect_v240rc1.pt",
+        {"id": 2, "name": "RoadDefect-YOLO", "version": "v2.4.0-rc1", "file": "road_defect_v240rc1.onnx",
          "params": "4.12M", "size_mb": 16.2, "map50": 0.901, "precision": 0.905, "recall": 0.874,
          "fps": 33.8, "latency_ms": 29.6, "vlm_agreement": 0.928, "gpu_mem_mb": 1120,
          "enabled": False, "is_gray": True, "created_at": _iso(60 * 24 * 3),
          "prompt_template": "依据评定规范输出结构化 JSON：defect_type、severity、basis、confidence。",
          "note": "灰度候选版本，待与 v2.3.1 对比后切换"},
-        {"id": 3, "name": "RoadDefect-YOLO", "version": "v2.1.0", "file": "road_defect_v210.pt",
+        {"id": 3, "name": "RoadDefect-YOLO", "version": "v2.1.0", "file": "road_defect_v210.onnx",
          "params": "3.01M", "size_mb": 11.5, "map50": 0.824, "precision": 0.852, "recall": 0.781,
          "fps": 45.1, "latency_ms": 22.2, "vlm_agreement": 0.873, "gpu_mem_mb": 820,
          "enabled": False, "is_gray": False, "created_at": _iso(60 * 24 * 60),

@@ -36,6 +36,47 @@ ALLOWED_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".zip"}
 ALLOWED_VIDEO_EXT = {".mp4", ".avi", ".mov", ".mkv"}
 MAX_VIDEO_SECONDS = 600
 
+# 前端代理请求追踪：同时写入 logs/api-trace.log 并实时输出到终端（start-all.sh 会 tail 该文件）
+TRACE_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "api-trace.log")
+os.makedirs(os.path.dirname(TRACE_LOG), exist_ok=True)
+
+
+def trace(msg: str) -> None:
+    line = f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] [WEB] {msg}"
+    try:
+        with open(TRACE_LOG, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+    print(line, flush=True)
+
+
+@app.before_request
+def trace_request():
+    if not request.path.startswith("/api/"):
+        return
+    request._trace_start = time.time()
+    qs = ("?" + request.query_string.decode("utf-8", errors="replace")) if request.query_string else ""
+    target = config.backend_api_base_url or "演示数据"
+    trace(f"→ {request.method} {request.path}{qs}  [目标: {target}]")
+    if request.is_json:
+        body = request.get_json(silent=True) or {}
+        if isinstance(body, dict):
+            safe = {k: ("***" if k in ("password", "token", "vlm_api_key", "api_key") else v)
+                    for k, v in body.items()}
+            trace(f"  请求体: {json.dumps(safe, ensure_ascii=False)[:400]}")
+    elif request.content_type and "multipart/form-data" in request.content_type:
+        trace(f"  multipart 上传: Content-Type={request.content_type[:80]}")
+
+
+@app.after_request
+def trace_response(response):
+    start = getattr(request, "_trace_start", None)
+    if start is not None:
+        ms = int((time.time() - start) * 1000)
+        trace(f"← {request.method} {request.path} -> {response.status_code} ({ms}ms)")
+    return response
+
 
 _backend_session = requests.Session()
 _backend_session.trust_env = False  # 本机后端代理不走环境 HTTP_PROXY
@@ -53,14 +94,22 @@ def proxy_real_backend():
         k: v for k, v in request.headers
         if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
     }
+    raw_body = request.get_data()
+    if raw_body and request.content_type and "multipart/form-data" in request.content_type:
+        names = [m.decode("utf-8", errors="replace") for m in re.findall(rb'filename="([^"]+)"', raw_body)]
+        if names:
+            trace(f"  上传文件: {names} ({len(raw_body)} bytes)")
     is_sse = request.path.startswith("/api/stream/")
     try:
         resp = _backend_session.request(
-            request.method, url, headers=headers, data=request.get_data(),
+            request.method, url, headers=headers, data=raw_body,
             stream=True, timeout=(config.api_timeout, 120 if is_sse else max(30, config.api_timeout)),
         )
     except requests.RequestException as exc:
+        trace(f"  后端不可达: {type(exc).__name__}: {exc}")
         return jsonify({"message": f"后端服务不可达：{type(exc).__name__}", "detail": str(exc)}), 502
+    if resp.status_code >= 400:
+        trace(f"  后端错误响应: {resp.status_code} {resp.text[:300]}")
     excluded = {"content-encoding", "content-length", "transfer-encoding", "connection"}
     resp_headers = {k: v for k, v in resp.headers.items() if k.lower() not in excluded}
     return Response(
@@ -488,8 +537,8 @@ def api_models_create():
     body = _json_body()
     if not body.get("name") or not body.get("version") or not body.get("file"):
         return jsonify({"message": "模型名称、版本与权重文件名为必填项"}), 400
-    if not str(body["file"]).lower().endswith(".pt"):
-        return jsonify({"message": "模型权重必须为 .pt 文件"}), 400
+    if not str(body["file"]).lower().endswith(".onnx"):
+        return jsonify({"message": "模型权重必须为 .onnx 文件"}), 400
     with DEMO["lock"]:
         item = {"id": _next_id("models"), "name": body["name"], "version": body["version"],
                 "file": _safe_filename(body["file"]), "params": body.get("params", "-"),
@@ -531,8 +580,8 @@ def api_models_delete(item_id):
 def api_models_upload(item_id):
     file = request.files.get("file")
     filename = _safe_filename(file.filename) if file else ""
-    if not filename.lower().endswith(".pt"):
-        return jsonify({"message": "仅支持上传 YOLO .pt 权重文件"}), 400
+    if not filename.lower().endswith(".onnx"):
+        return jsonify({"message": "仅支持上传 ONNX .onnx 模型文件"}), 400
     with DEMO["lock"]:
         item = next((x for x in DEMO["models"] if x["id"] == item_id), None)
         if not item:
@@ -558,6 +607,43 @@ def api_models_activate(item_id):
         audit(DEMO, _actor(), "灰度切换", f"{target['name']} {target['version']}",
               f"主版本由 {previous} 切换至 {target['version']}")
         return jsonify({"ok": True, "item": target, "previous": previous, "meta": {"source": "demo"}})
+
+
+@app.get("/api/models/objects")
+def api_models_objects():
+    """演示态返回已登记模型对应的对象列表；真实后端返回 MinIO 中全部 .onnx 对象。"""
+    with DEMO["lock"]:
+        items = [{"object_key": f"models/{m['id']}/{m['file']}", "file": m["file"],
+                  "size_mb": m.get("size_mb", 0), "last_modified": m.get("created_at", "")}
+                 for m in DEMO["models"] if str(m.get("file", "")).lower().endswith(".onnx")]
+        return jsonify({"items": items, "meta": {"source": "demo"}})
+
+
+@app.post("/api/models/<int:item_id>/bind")
+def api_models_bind(item_id):
+    body = _json_body()
+    key = str(body.get("object_key") or "")
+    with DEMO["lock"]:
+        item = next((x for x in DEMO["models"] if x["id"] == item_id), None)
+        if not item:
+            return jsonify({"message": "模型版本不存在"}), 404
+        if not key.lower().endswith(".onnx"):
+            return jsonify({"message": "请选择 .onnx 对象"}), 400
+        item["file"] = key.rsplit("/", 1)[-1]
+        audit(DEMO, _actor(), "绑定已有模型", f"{item['name']} {item['version']}", f"绑定对象={key}")
+        return jsonify({"ok": True, "item": item, "message": f"已绑定对象 {key}", "meta": {"source": "demo"}})
+
+
+@app.post("/api/models/<int:item_id>/deactivate")
+def api_models_deactivate(item_id):
+    with DEMO["lock"]:
+        item = next((x for x in DEMO["models"] if x["id"] == item_id), None)
+        if not item:
+            return jsonify({"message": "模型版本不存在"}), 404
+        item["enabled"] = False
+        item["is_gray"] = False
+        audit(DEMO, _actor(), "停用模型", f"{item['name']} {item['version']}", "主版本已停用")
+        return jsonify({"ok": True, "item": item, "meta": {"source": "demo"}})
 
 
 @app.get("/api/models/compare")
