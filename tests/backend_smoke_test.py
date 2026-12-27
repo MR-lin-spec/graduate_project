@@ -14,7 +14,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-os.environ.setdefault("INIT_ADMIN_PASSWORD", "smoke_admin_2026")
+os.environ.setdefault("INIT_ADMIN_PASSWORD", "admin123456")
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402

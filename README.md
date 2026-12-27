@@ -125,7 +125,7 @@ python scripts/init-db.py
 
 幂等创建 15 张业务表（`users`、`datasets`、`categories`、`models`、`tasks`、`defects`、`standards`、`rules`、`evaluations`、`reports`、`audit_logs`、`chat_sessions`、`chat_messages`、`feedback_samples`、`system_settings`），并写入 6 个缺陷类别、三级账号、占位模型与默认配置。
 
-初始密码从根目录 `.env` 的 `INIT_ADMIN_PASSWORD`、`INIT_REVIEWER_PASSWORD`、`INIT_INSPECTOR_PASSWORD` 读取；留空时随机生成并只在首次运行时打印一次。默认账号名：`admin`、`reviewer`、`inspector`。
+初始密码从根目录 `.env` 的 `INIT_ADMIN_PASSWORD`、`INIT_REVIEWER_PASSWORD`、`INIT_INSPECTOR_PASSWORD` 读取（已统一预置为 `admin123456`）；留空时随机生成并只在首次运行时打印一次。默认账号名：`admin`、`reviewer`、`inspector`，详见 3.5 节。
 
 ### 3.4 连通性验证
 
@@ -146,6 +146,40 @@ m = Minio(os.getenv("MINIO_ENDPOINT"), access_key=os.getenv("MINIO_ROOT_USER"),
 print("MinIO:", [b.name for b in m.list_buckets()])
 '
 ```
+
+### 3.5 统一初始账号与密码（仅本机开发）
+
+**先记这一组即可登录系统**：账号 `admin`，密码 `admin123456`（管理员，全部菜单与全部项目/路段/任务权限）。
+
+系统内置三个角色，**首次初始化统一使用同一初始密码 `admin123456`**（来自根目录 `.env` 与 `.env.example` 中的 `INIT_*_PASSWORD`；数据库仅存 PBKDF2-SHA256 加盐哈希，不存明文）：
+
+| 用户名 | 初始密码 | 角色 / 显示名 | 菜单与数据权限 |
+|---|---|---|---|
+| `admin` | `admin123456` | 管理员 / 系统管理员 | 全部菜单；全部项目 / 路段 / 任务 |
+| `reviewer` | `admin123456` | 复核员 / 复核员-李工 | 仪表板、缺陷记录与复核、结果预览、运行监控；`G320、S103 路段` |
+| `inspector` | `admin123456` | 巡检员 / 巡检员-王工 | 仪表板、检测数据、检测任务、缺陷记录、报告导出、巡检助手；`G320 项目` |
+
+中间件默认凭据（来自 `infra/.env.example`，与系统账号分开管理）：
+
+| 组件 | 账号 | 密码 | 地址与说明 |
+|---|---|---|---|
+| MySQL root（仅管理/初始化） | `root` | `graduate_root_dev` | `127.0.0.1:3306`，由 `MYSQL_ROOT_PASSWORD` 设置 |
+| MySQL 应用账号 | `graduate_app` | `graduate_app_dev` | `127.0.0.1:3306/graduate_video`，`utf8mb4`，业务 ORM 使用此账号 |
+| Redis | 无用户名 | `graduate_redis_dev` | `127.0.0.1:6379`，`REDIS_PASSWORD`，数据库 `0` |
+| MinIO 管理员 / S3 Access Key | `graduate_minio` | `graduate_minio_dev` | API `http://127.0.0.1:9000`，Console `http://127.0.0.1:9001`，桶 `graduate-video` |
+
+#### 在哪里修改
+
+| 要改什么 | 修改位置 | 生效方式 |
+|---|---|---|
+| **系统统一初始密码**（新建账号时使用） | 根目录 `.env` 中的 `INIT_ADMIN_PASSWORD`、`INIT_REVIEWER_PASSWORD`、`INIT_INSPECTOR_PASSWORD`（模板 `.env.example` 已统一设为 `admin123456`） | 改后重新执行 `python scripts/init-db.py`；**仅对尚未创建的账号生效**，已存在账号不会被覆盖；若这些变量留空，首次初始化会随机生成并只打印一次 |
+| **已创建系统用户的密码 / 菜单 / 数据权限** | 登录前端 →「用户与权限」页；或接口 `PUT /api/users/<id>/password`、`PUT /api/users/<id>` | 立即生效；重置密码会递增 `token_version`，旧登录态自动失效 |
+| 内置账号的角色 / 菜单 / 数据范围默认值 | `scripts/init-db.py` 的 `USERS` 列表 | 仅影响首次初始化的新账号 |
+| MySQL / Redis / MinIO 账号与密码 | `infra/.env`（模板 `infra/.env.example`） | 修改后重启对应容器（`infra/start-infra.sh`）；注意 **MySQL 已初始化数据卷中的账号密码不会随环境变量自动变化**，需按 `report/数据库环境配置.md` 第 8 章用 SQL 更新现有账号 |
+| 会话令牌签名密钥 | 根目录 `.env` 的 `APP_SECRET_KEY` | 重启后端后生效，旧令牌失效需重新登录 |
+| YOLO / VLM 算法参数 | 根目录 `.env`（见第 5 章） | 重启后端 / Worker |
+
+> 安全提示：以上统一初始密码与中间件默认口令仅供本机隔离开发，严禁提交到 Git 或用于生产；部署到共享或生产环境前必须全部替换为随机强密码并启用 TLS。`.env` 与 `infra/.env` 已被 `.gitignore` 排除。
 
 ---
 
@@ -180,7 +214,7 @@ scripts/start-backend.sh stop      # 停止 API 与 Worker
 ```bash
 curl -sS -c /tmp/rdi.cookie -X POST http://127.0.0.1:8081/api/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"<INIT_ADMIN_PASSWORD>"}'
+  -d '{"username":"admin","password":"admin123456"}'
 curl -sS -b /tmp/rdi.cookie http://127.0.0.1:8081/api/health
 ```
 
@@ -280,7 +314,7 @@ conda activate yolomaster
 python app.py
 ```
 
-浏览器访问 `http://127.0.0.1:8080`（或 `http://localhost:8080`），使用 `admin` / `INIT_ADMIN_PASSWORD` 登录。若本机 8080 被旧进程占用，可用 `FLASK_PORT=8090 python app.py` 临时启动。
+浏览器访问 `http://127.0.0.1:8080`（或 `http://localhost:8080`），使用统一初始账号 `admin` / `admin123456` 登录（如需修改见 3.5 节）。若本机 8080 被旧进程占用，可用 `FLASK_PORT=8090 python app.py` 临时启动。
 
 静态资源（Bootstrap 5.3.3、Bootstrap Icons 1.11.3）已本地化在 `static/vendor/`，运行时无需 CDN 或前端构建步骤；升级依赖时修改 `package.json` 后执行 `npm install && npm run sync-vendor`。
 
@@ -303,7 +337,7 @@ scripts/start-all.sh stop --infra# 同时停止 MySQL/Redis/MediaMTX/MinIO（保
 
 常用覆盖方式：`FLASK_PORT=8090 scripts/start-all.sh start`（前端端口冲突时）、`PYTHON=/path/to/python scripts/start-all.sh start`（非 Conda 环境）。日志统一在 `logs/`（`infra-start.log`、`backend-api.log`、`backend-worker.log`、`frontend.log`），PID 在 `infra/*.pid`。
 
-首次启动前可在根目录 `.env` 中填写 `INIT_ADMIN_PASSWORD`、`VLM_API_BASE_URL`、`VLM_API_KEY`、`VLM_MODEL`；算法接入见第 5 章与 `report/算法接口说明.md`。
+首次启动前可在根目录 `.env` 中填写 `INIT_ADMIN_PASSWORD`、`VLM_API_BASE_URL`、`VLM_API_KEY`、`VLM_MODEL`；默认账号密码见 3.5 节，算法接入见第 5 章与 `report/算法接口说明.md`。
 
 <details>
 <summary>手动分步启动（等价命令）</summary>
@@ -352,7 +386,7 @@ npm run check:js
 | 现象 | 排查方向 |
 |---|---|
 | 前端仍显示「演示模式」、`meta.source="demo"` | 根目录 `.env` 中 `BACKEND_API_BASE_URL` 未设置或为空；修改后需重启 `python app.py` |
-| 登录报「用户名或密码错误」 | 使用 `INIT_ADMIN_PASSWORD` 或 `scripts/init-db.py` 首次打印的密码；可通过 `PUT /api/users/<id>/password` 重置 |
+| 登录报「用户名或密码错误」 | 使用统一初始账号 `admin` / `admin123456`（或 `.env` 中 `INIT_*_PASSWORD`、首次初始化打印的随机密码）；可通过「用户与权限」页或 `PUT /api/users/<id>/password` 重置 |
 | 任务启动报「YOLO 权重文件未上传」 | 未调用 `POST /api/models/<id>/upload` 上传 `.pt`，或 MinIO `models/<id>/` 对象不存在 |
 | 缺陷全部标记「未精细判断」 | `VLM_API_BASE_URL`/`VLM_API_KEY` 为空、模型不支持 `image_url`、调用超时或队列长度超过 `VLM_QUEUE_DELAY_THRESHOLD` |
 | 预测类别全部落到同一类 | 权重 `names` 与 `categories.code/name` 不一致，需调整类别字典或 `backend/pipeline.py:_map_class()` |
