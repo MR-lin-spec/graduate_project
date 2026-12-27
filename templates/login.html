@@ -74,7 +74,10 @@ document.addEventListener('DOMContentLoaded', () => {
   function enter() {
     const btn = document.getElementById('loginSubmit');
     btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>进入中...';
-    API.post('/api/login', { username: document.getElementById('username').value }).then(() => {
+    API.post('/api/login', {
+      username: document.getElementById('username').value,
+      password: document.getElementById('password').value,
+    }).then(() => {
       location.href = '/dashboard';
     }).catch(() => { btn.disabled = false; btn.innerHTML = '<i class="bi bi-box-arrow-in-right"></i>登录系统'; });
   }

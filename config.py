@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 from dotenv import load_dotenv
 
+# 先加载 infra/.env（中间件凭据），再加载根目录 .env，已存在的环境变量优先
+load_dotenv(os.path.join(os.path.dirname(__file__), "infra", ".env"))
 load_dotenv()
 
 

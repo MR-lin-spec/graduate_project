@@ -37,6 +37,38 @@ ALLOWED_VIDEO_EXT = {".mp4", ".avi", ".mov", ".mkv"}
 MAX_VIDEO_SECONDS = 600
 
 
+_backend_session = requests.Session()
+_backend_session.trust_env = False  # 本机后端代理不走环境 HTTP_PROXY
+
+
+@app.before_request
+def proxy_real_backend():
+    """配置 BACKEND_API_BASE_URL 后，全部 /api/* 优先转发至真实后端（含 SSE 与文件上传）。"""
+    if not config.backend_api_base_url or not request.path.startswith("/api/"):
+        return None
+    url = f"{config.backend_api_base_url}{request.path}"
+    if request.query_string:
+        url += "?" + request.query_string.decode("utf-8", errors="replace")
+    headers = {
+        k: v for k, v in request.headers
+        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
+    }
+    is_sse = request.path.startswith("/api/stream/")
+    try:
+        resp = _backend_session.request(
+            request.method, url, headers=headers, data=request.get_data(),
+            stream=True, timeout=(config.api_timeout, 120 if is_sse else max(30, config.api_timeout)),
+        )
+    except requests.RequestException as exc:
+        return jsonify({"message": f"后端服务不可达：{type(exc).__name__}", "detail": str(exc)}), 502
+    excluded = {"content-encoding", "content-length", "transfer-encoding", "connection"}
+    resp_headers = {k: v for k, v in resp.headers.items() if k.lower() not in excluded}
+    return Response(
+        stream_with_context(resp.iter_content(chunk_size=8192)),
+        status=resp.status_code, headers=resp_headers,
+    )
+
+
 @app.context_processor
 def inject_globals():
     return {
@@ -1163,7 +1195,7 @@ def api_proxy(subpath):
     if config.backend_api_base_url:
         url = f"{config.backend_api_base_url}/api/{subpath}"
         try:
-            resp = requests.request(
+            resp = _backend_session.request(
                 request.method, url,
                 params=request.args.to_dict(),
                 json=_json_body() if request.is_json else None,
