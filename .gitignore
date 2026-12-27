@@ -20,6 +20,9 @@ logs/
 *.pid
 storage/
 weights/
+infra/*.pid
+infra/*.hash
+infra/*.target
 
 # 本机下载的可执行文件与虚拟环境（不提交二进制与符号链接）
 bin/

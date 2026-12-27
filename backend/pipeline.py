@@ -578,6 +578,11 @@ def run_task(task_id: int, on_stage=None) -> dict:
                     vlm_result = _vlm_judge(track["frame"], track["bbox"], task, rules, categories)
                     if vlm_result is None:
                         degraded_any = True
+                    # 重试/重复消费时跳过已持久化缺陷，避免唯一索引冲突导致整个任务失败
+                    if db.scalars(select(Defect.id).where(
+                        Defect.task_id == task.id, Defect.dedup_key == dedup_key
+                    ).limit(1)).first():
+                        continue
                     defect = _format_defect(candidate, predictor, vlm_result, categories, task, rules)
                     db.add(defect)
                     db.flush()  # 获取自增 ID 以生成证据文件对象键

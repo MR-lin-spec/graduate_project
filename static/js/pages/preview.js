@@ -36,8 +36,14 @@
       const label = showLabels ? `<span class="box-label">${esc(x.category_name)} · ${UI.STATUS[x.severity] ? UI.STATUS[x.severity][1] : ''} ${Number(x.yolo_conf * 100).toFixed(0)}%</span>` : '';
       return `<div class="defect-box ${esc(x.severity)} ${selectedDefectId === x.id ? 'selected' : ''}" data-box-id="${x.id}" style="${style}" title="${esc(x.category_name)} · ${esc(x.location.stake)}">${label}</div>`;
     }).join('');
-    canvas.className = 'preview-canvas has-data';
-    canvas.innerHTML = roiHtml + boxes;
+    const mediaUrl = d.object_key ? `/api/media/${encodeURI(d.object_key)}` : '';
+    const mediaHtml = mediaUrl
+      ? (d.kind === 'video'
+        ? `<video class="preview-photo" id="previewVideo" src="${esc(mediaUrl)}" muted playsinline preload="metadata"></video>`
+        : `<img class="preview-photo" src="${esc(mediaUrl)}" alt="${esc(d.name || '')}">`)
+      : '';
+    canvas.className = 'preview-canvas has-data' + (mediaUrl ? ' has-photo' : '');
+    canvas.innerHTML = mediaHtml + roiHtml + boxes;
     canvas.querySelectorAll('[data-box-id]').forEach((el) => el.addEventListener('click', () => {
       selectedDefectId = Number(el.dataset.boxId);
       jumpToDefect(selectedDefectId);
@@ -114,7 +120,10 @@
   dataSelect.addEventListener('change', () => { selectedDefectId = null; load(); });
   defectSelect.addEventListener('change', () => { selectedDefectId = Number(defectSelect.value) || null; jumpToDefect(selectedDefectId); renderOverlay(); });
   timeline.addEventListener('input', () => {
-    document.getElementById('previewTimeLabel').textContent = fmtClock(Number(timeline.value));
+    const sec = Number(timeline.value);
+    const video = document.getElementById('previewVideo');
+    if (video && Number.isFinite(sec)) video.currentTime = sec;
+    document.getElementById('previewTimeLabel').textContent = fmtClock(sec);
     document.getElementById('previewFrameHint').textContent = '按时间轴回放';
   });
   document.getElementById('previewToggleRoi').addEventListener('click', () => { showRoi = !showRoi; renderOverlay(); });

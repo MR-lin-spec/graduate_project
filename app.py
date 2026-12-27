@@ -107,7 +107,12 @@ def proxy_real_backend():
         )
     except requests.RequestException as exc:
         trace(f"  后端不可达: {type(exc).__name__}: {exc}")
-        return jsonify({"message": f"后端服务不可达：{type(exc).__name__}", "detail": str(exc)}), 502
+        return jsonify({
+            "message": f"后端服务不可达（{url}）：{type(exc).__name__}",
+            "detail": str(exc),
+            "hint": "请核对根目录 .env 的 BACKEND_API_BASE_URL 与 BACKEND_PORT 是否一致，"
+                    "并执行 scripts/start-all.sh start --force 重启后端与前端",
+        }), 502
     if resp.status_code >= 400:
         trace(f"  后端错误响应: {resp.status_code} {resp.text[:300]}")
     excluded = {"content-encoding", "content-length", "transfer-encoding", "connection"}

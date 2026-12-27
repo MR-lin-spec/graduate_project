@@ -32,7 +32,7 @@
           <td>${UI.badge(t.status)}</td>
           <td><div class="table-actions">
             <button class="btn btn-outline-primary btn-sm" data-act="progress">进度</button>
-            ${['done', 'failed', 'canceled', 'paused'].includes(t.status)
+            ${['waiting', 'done', 'failed', 'canceled', 'paused'].includes(t.status)
               ? `<button class="btn btn-success-soft btn-sm" data-act="${t.status === 'failed' ? 'retry' : 'start'}">${t.status === 'failed' ? '重试' : '启动'}</button>`
               : `<button class="btn btn-light-border btn-sm" data-act="pause">暂停</button>
                  <button class="btn btn-light-border btn-sm" data-act="cancel">取消</button>`}

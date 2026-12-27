@@ -519,7 +519,19 @@ scripts/start-all.sh cleanup-ports      # 清理 8080/8081 上非本脚本管理
 - **热插拔**：可单独 `restart-worker`（不动 API/前端）、`restart-api`、`restart-web`；`logs worker` 只看 Worker 日志。
 - **端口释放说明**：关闭浏览器网页只会断开浏览连接，不会关闭服务器进程；要让 8080/8081 释放，请按 `Ctrl+C` 退出 `--foreground` 模式，或执行 `scripts/start-all.sh stop` / `stop-web` / `stop-api`；残留旧进程可用 `cleanup-ports` 或 `start --force` 清理。
 
-**调试日志**：所有前端代理请求与后端处理都带时间戳写入 `logs/api-trace.log` 并实时打印到终端：
+### 日志文件说明（算法运行日志在哪）
+
+所有日志均在 `/home/yf/mnt/data/graduate/graduate_project/logs/` 下，PID 与代码指纹在 `infra/*.pid`、`infra/*.hash`、`infra/frontend.target`：
+
+| 日志文件 | 记录内容 | 排查用途 |
+|---|---|---|
+| `logs/api-trace.log` | **全链路请求追踪**：`[WEB]` 前端收到的页面指令（方法、路径、参数、JSON 请求体、上传文件名与字节数、响应状态/耗时），`[API]` 后端实际处理（含登录用户、耗时），以及 4xx/5xx 错误响应正文 | 确认「前端到底发了什么、后端是否收到、返回了什么」；例如任务是否真的调用了 `POST /api/tasks/<id>/action {"action":"start"}` |
+| `logs/backend-worker.log` | **算法运行主日志**：Worker 启动、Redis 队列消费（`开始处理任务 #id`）、YOLO ONNX 模型加载路径与 ONNX Runtime 执行提供程序、7 个阶段进度、缺陷落库结果、推理异常堆栈、Redis 连接/超时告警 | **算法任务成功/失败、卡在「等待调度」、ONNX 加载报错、类别映射异常都看这里** |
+| `logs/backend-api.log` | 后端 Flask API 的 Werkzeug 访问日志与 `[API]` 追踪行、未处理异常堆栈、MinIO 桶初始化等启动信息 | 排查 API 启动失败、鉴权/参数错误、后端内部异常 |
+| `logs/frontend.log` | 前端 Flask 的启动信息、页面请求访问日志、`[WEB]` 追踪行与代理转发异常 | 排查前端启动、静态资源、代理 502 等 |
+| `logs/infra-start.log` | `infra/start-infra.sh` 启动 MySQL/Redis/MediaMTX/MinIO 容器的输出 | 排查基础服务启动失败 |
+
+典型追踪片段：
 
 ```text
 [10:12:03.120] [WEB] → POST /api/tasks/1/action  [目标: http://127.0.0.1:8081]
@@ -529,7 +541,15 @@ scripts/start-all.sh cleanup-ports      # 清理 8080/8081 上非本脚本管理
 [10:12:03.146] [WEB] ← POST /api/tasks/1/action -> 200 (26ms)
 ```
 
-`[WEB]` 为前端发来的指令，`[API]` 为后端实际处理；出错时还会记录后端错误响应正文。Worker 阶段执行日志在 `logs/backend-worker.log`，其余日志在 `logs/`（`infra-start.log`、`backend-api.log`、`frontend.log`），PID 在 `infra/*.pid`。任务若卡在「等待调度」，先看 `logs/backend-worker.log` 与 `scripts/start-all.sh status` 中的 Worker 心跳。
+算法任务排错常用命令：
+
+```bash
+tail -f logs/backend-worker.log                       # 实时看算法执行与失败堆栈
+grep 'POST /api/tasks/.*/action' logs/api-trace.log    # 确认是否点击了「启动」
+scripts/start-all.sh status                           # 看 Worker 心跳、队列长度、后端版本
+```
+
+此外，任务的最终失败原因会写入 MySQL `tasks.error` 字段（前端「巡检检测任务」进度弹窗可见），阶段进度经 SSE `/api/stream/tasks/<id>` 推送。任务若卡在「等待调度」，先看 `logs/backend-worker.log` 与 `scripts/start-all.sh status` 中的 Worker 心跳。
 
 首次启动前可在根目录 `.env` 中填写 `INIT_ADMIN_PASSWORD`、`VLM_API_BASE_URL`、`VLM_API_KEY`、`VLM_MODEL`；默认账号密码见 3.5 节，算法接入见第 5 章与 `report/算法接口说明.md`。
 
@@ -581,6 +601,7 @@ npm run check:js
 |---|---|
 | 前端仍显示「演示模式」、`meta.source="demo"` | 根目录 `.env` 中 `BACKEND_API_BASE_URL` 未设置或为空；修改后需重启 `python app.py` |
 | 登录报「用户名或密码错误」 | 使用统一初始账号 `admin` / `admin123456`（或 `.env` 中 `INIT_*_PASSWORD`、首次初始化打印的随机密码）；可通过「用户与权限」页或 `PUT /api/users/<id>/password` 重置 |
+| 登录报 502「后端服务不可达（http://127.0.0.1:xxxx）」 | 前端代理目标与后端实际端口不一致：执行 `scripts/start-all.sh start --force` 清理残留进程并对齐 `BACKEND_API_BASE_URL`；脚本会记录 `infra/frontend.target`，若目标变化会自动重启前端 |
 | 上传模型报「仅支持上传 YOLO .pt 权重文件」或「模型权重必须为 .pt 文件」 | 运行的仍是旧版进程：前端演示模式请设置 `BACKEND_API_BASE_URL` 并重启前端；后端 8081 被旧进程占用请停止旧进程并重启后端，用 `GET /api/version` 确认 `"inference": "onnx_only"` |
 | 上传模型报「仅支持 ONNX 模型文件」 | 系统只允许 `.onnx` 推理，请先在训练侧导出 ONNX（见 5.1 步骤 0） |
 | 删除模型报「请先停用该模型再删除」 | 启用中的模型不可删除，先点列表行「停用」（`POST /api/models/<id>/deactivate`）再删除 |
@@ -590,6 +611,7 @@ npm run check:js
 | PDF 报告生成失败 | 系统缺少 `libreoffice`；可安装 LibreOffice 或改用 Excel/JSON 导出 |
 | 8080 端口被占用 | 停止旧前端进程，或 `FLASK_PORT=8090 python app.py` |
 | 任务卡在「等待调度」 | Redis 队列有任务但 Worker 未消费；运行 `scripts/start-all.sh status` 看 Worker 心跳，查看 `logs/backend-worker.log`，确认 `scripts/start-backend.sh start` 成功且 8081 无旧后端占用 |
+| 任务失败并提示 `InvalidProtobuf ... is not a loadable ONNX model` | 启用了占位/损坏的 `.onnx`（如冒烟测试产生的 `smoke.onnx`）。后端现在在上传、绑定、启用时均用 `onnx.checker` 校验并拒绝损坏文件；恢复方法：在「缺陷类别与模型」启用真实的 `rdd2022.onnx`，然后对失败任务点「重试」（重试已跳过重复缺陷，不会触发唯一索引冲突） |
 | 网页「运行监控」检测不到 CUDA | `/api/health` 现在同时探测 `torch.cuda` 与 `nvidia-smi` 并给出原因（`gpu.reason` / `gpu.hint`）。若 `nvidia-smi` 报「couldn't communicate with the NVIDIA driver」，说明当前服务进程命名空间无法访问 NVIDIA 驱动（例如容器/沙箱未挂载 `/dev/nvidia*`），需在宿主机或 GPU 容器中运行服务；PyTorch 编译 CUDA 版本与驱动不匹配时同样会回退 CPU。CPU 回退不影响 ONNX 推理，只是速度较慢 |
 | 显存不足 | 在导出与 `.env` 中同步降低 `YOLO_IMGSZ`、降低 `YOLO_INFER_BATCH_SIZE`，设 `CUDA_VISIBLE_DEVICES=""` 强制 CPU；VLM 改用云端/独立节点 |
 

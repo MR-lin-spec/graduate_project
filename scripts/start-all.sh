@@ -55,7 +55,7 @@ stop_pid() {
   else
     info "$name 未运行"
   fi
-  rm -f "$pid_file" "${pid_file%.pid}.hash"
+  rm -f "$pid_file" "${pid_file%.pid}.hash" "${pid_file%.pid}.target"
 }
 
 port_busy() {
@@ -130,7 +130,8 @@ cleanup_stale_ports() {
     fi
   done
   rm -f infra/frontend.pid infra/backend-api.pid infra/backend-worker.pid \
-        infra/frontend.hash infra/backend-api.hash infra/backend-worker.hash
+        infra/frontend.hash infra/backend-api.hash infra/backend-worker.hash \
+        infra/frontend.target
   sleep 1
 }
 
@@ -285,7 +286,16 @@ cmd_start() {
   [[ -n "$CALLER_BACKEND_PORT" ]] && export BACKEND_PORT="$CALLER_BACKEND_PORT"
   BACKEND_PORT="${BACKEND_PORT:-8081}"
   FLASK_PORT="${FLASK_PORT:-8080}"
-  upsert_env .env BACKEND_API_BASE_URL "http://127.0.0.1:${BACKEND_PORT}"
+  BACKEND_URL="http://127.0.0.1:${BACKEND_PORT}"
+  if [[ -z "$CALLER_BACKEND_PORT" ]]; then
+    upsert_env .env BACKEND_API_BASE_URL "$BACKEND_URL"
+  else
+    # 临时端口覆盖只作用于本次启动，避免污染 .env 导致下次启动指向失效端口
+    export BACKEND_API_BASE_URL="$BACKEND_URL"
+    local env_port
+    env_port="$(grep '^BACKEND_PORT=' .env | head -1 | cut -d= -f2 || echo 8081)"
+    info "本次临时使用 $BACKEND_URL（未写入 .env，默认配置仍为 http://127.0.0.1:${env_port:-8081}）"
+  fi
   if [[ -z "${APP_SECRET_KEY:-}" ]]; then
     SECRET="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(48))')"
     upsert_env .env APP_SECRET_KEY "$SECRET"
@@ -348,16 +358,23 @@ PY
   log "[6/6] 启动前端 (${FLASK_PORT})"
   local fh_now
   fh_now="$(frontend_hash)"
+  local need_restart=0
   if alive infra/frontend.pid; then
-    if [[ -f infra/frontend.hash && "$(cat infra/frontend.hash)" == "$fh_now" ]]; then
-      info "前端已在运行 (PID $(cat infra/frontend.pid))，代码未变化"
-    else
+    if [[ ! -f infra/frontend.hash || "$(cat infra/frontend.hash)" != "$fh_now" ]]; then
       info "检测到前端代码变更，重启前端 (旧 PID $(cat infra/frontend.pid))"
+      need_restart=1
+    elif [[ ! -f infra/frontend.target || "$(cat infra/frontend.target)" != "$BACKEND_URL" ]]; then
+      info "检测到前端代理目标变化，重启前端以指向 $BACKEND_URL"
+      need_restart=1
+    else
+      info "前端已在运行 (PID $(cat infra/frontend.pid))，代码与目标一致"
+    fi
+    if [[ "$need_restart" == "1" ]]; then
       stop_pid "前端" infra/frontend.pid
-      rm -f infra/frontend.hash
       nohup "$PY" app.py >logs/frontend.log 2>&1 &
       echo $! >infra/frontend.pid
       echo "$fh_now" >infra/frontend.hash
+      echo "$BACKEND_URL" >infra/frontend.target
       info "前端已重启 (PID $(cat infra/frontend.pid))"
     fi
   else
@@ -367,7 +384,8 @@ PY
     nohup "$PY" app.py >logs/frontend.log 2>&1 &
     echo $! >infra/frontend.pid
     echo "$fh_now" >infra/frontend.hash
-    info "前端已启动 (PID $(cat infra/frontend.pid)，日志 logs/frontend.log)"
+    echo "$BACKEND_URL" >infra/frontend.target
+    info "前端已启动 (PID $(cat infra/frontend.pid)，代理目标 $BACKEND_URL，日志 logs/frontend.log)"
   fi
   wait_http "前端页面" "http://127.0.0.1:${FLASK_PORT}/login" 30
 
@@ -475,6 +493,7 @@ start_web() {
   nohup "$PY" app.py >logs/frontend.log 2>&1 &
   echo $! >infra/frontend.pid
   echo "$(frontend_hash)" >infra/frontend.hash
+  echo "${BACKEND_API_BASE_URL:-http://127.0.0.1:${BACKEND_PORT:-8081}}" >infra/frontend.target
   info "前端已启动 (PID $(cat infra/frontend.pid))"
 }
 stop_web()  { stop_pid "前端" infra/frontend.pid; }

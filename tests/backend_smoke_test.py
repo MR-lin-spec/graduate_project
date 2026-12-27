@@ -22,7 +22,7 @@ from sqlalchemy import select, update  # noqa: E402
 
 from backend.app import app  # noqa: E402
 from backend.db import init_db, session_scope  # noqa: E402
-from backend.orm import User  # noqa: E402
+from backend.orm import ModelVersion, User  # noqa: E402
 import backend.pipeline as pipeline  # noqa: E402
 from backend.pipeline import run_task  # noqa: E402
 from backend.security import hash_password  # noqa: E402
@@ -79,20 +79,36 @@ def _pdf_bytes() -> bytes:
     return out.getvalue()
 
 
+def minimal_onnx_bytes() -> bytes:
+    """生成仅用于接口校验的最小合法 ONNX（推理阶段由 FakePredictor 桩替代）。"""
+    from onnx import TensorProto, helper
+    import onnx
+    graph = helper.make_graph(
+        [helper.make_node("Identity", ["x"], ["y"])], "smoke",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 8, 8])],
+        [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 3, 8, 8])],
+    )
+    return helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)]).SerializeToString()
+
+
 def cleanup_smoke():
     """清理上次冒烟测试残留的业务对象（保留审计日志）。"""
     from backend.orm import (
         Category, Dataset, Defect, Evaluation, FeedbackSample, ModelVersion,
         Report, Rule, Standard, Task,
     )
-    from backend import cache
+    from backend import cache, storage
     for key in cache.client.scan_iter("rdi:defect:persist:*"):
         cache.client.delete(key)
     with session_scope() as db:
         for cls in (FeedbackSample, Defect, Task, Rule, Standard, Report, Evaluation, Dataset, Category, ModelVersion):
             for row in list(db.scalars(select(cls)).all()):
                 name = str(getattr(row, "name", "") or "")
-                if name.startswith("smoke_") or "冒烟" in name or getattr(row, "data_name", "").startswith("smoke_"):
+                if (name.startswith("smoke_") or name == "Smoke-YOLO" or "冒烟" in name
+                        or getattr(row, "data_name", "").startswith("smoke_")
+                        or getattr(row, "file", "") == "smoke.onnx"):
+                    if getattr(row, "object_key", ""):
+                        storage.remove(row.object_key)
                     db.delete(row)
         db.flush()
 
@@ -100,6 +116,8 @@ def cleanup_smoke():
 def main():
     print("[0/9] 初始化数据库与账号")
     init_db()
+    with session_scope() as db:
+        keep_enabled = [m.id for m in db.scalars(select(ModelVersion)).all() if m.enabled]
     cleanup_smoke()
     with session_scope() as db:
         admin = db.scalars(select(User).where(User.username == "admin")).first()
@@ -142,12 +160,15 @@ def main():
     check(r.status_code == 201, "登记 ONNX 模型版本 -> 201")
     model_id = r.get_json()["item"]["id"]
     check(client.post(f"/api/models/{model_id}/upload", data={
-        "file": (io.BytesIO(b"not-a-real-onnx"), "bad.pt"),
+        "file": (io.BytesIO(minimal_onnx_bytes()), "bad.pt"),
     }, content_type="multipart/form-data").status_code == 400, "拒绝非 ONNX 文件上传 -> 400")
-    r = client.post(f"/api/models/{model_id}/upload", data={
+    check(client.post(f"/api/models/{model_id}/upload", data={
         "file": (io.BytesIO(b"not-a-real-onnx"), "smoke.onnx"),
+    }, content_type="multipart/form-data").status_code == 400, "拒绝损坏/占位 ONNX 文件 -> 400")
+    r = client.post(f"/api/models/{model_id}/upload", data={
+        "file": (io.BytesIO(minimal_onnx_bytes()), "smoke.onnx"),
     }, content_type="multipart/form-data")
-    check(r.status_code == 200 and "object_key" in r.get_json()["item"], "上传 ONNX 模型至 MinIO -> 200")
+    check(r.status_code == 200 and "object_key" in r.get_json()["item"], "上传合法 ONNX 模型至 MinIO -> 200")
     r = client.post(f"/api/models/{model_id}/activate", json={})
     check(r.status_code == 200 and r.get_json()["item"]["enabled"], "启用/灰度切换模型 -> 200")
     check(client.get("/api/version").get_json().get("inference") == "onnx_only", "运行时版本标识 inference=onnx_only")
@@ -258,6 +279,9 @@ def main():
     check(client.delete(f"/api/chat/sessions/{sid}/messages").status_code == 200, "清空会话消息 -> 200")
 
     cleanup_smoke()
+    with session_scope() as db:
+        for m in db.scalars(select(ModelVersion)).all():
+            m.enabled = (m.id in keep_enabled)
     print("\n后端冒烟测试全部通过：真实 MySQL/Redis/MinIO、鉴权、上传解析、推理管线、复核、RAG、报告导出、SSE。")
 
 

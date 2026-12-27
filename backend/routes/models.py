@@ -137,6 +137,20 @@ def delete_model(item_id: int):
         return ok(meta={"source": "mysql"})
 
 
+def _onnx_error(raw: bytes) -> str | None:
+    """校验上传/绑定的文件是否为可解析的 ONNX 模型，阻止占位或损坏文件进入推理链路。"""
+    if len(raw) < 64:
+        return "ONNX 文件过小或为空，疑似占位文件"
+    try:
+        import io
+        import onnx
+        model = onnx.load(io.BytesIO(raw))
+        onnx.checker.check_model(model)
+    except Exception as exc:  # noqa: BLE001
+        return f"ONNX 文件解析失败：{type(exc).__name__}: {str(exc)[:160]}"
+    return None
+
+
 @bp.post("/models/<int:item_id>/upload")
 def upload_weights(item_id: int):
     if not check_action_permission(current_user(), "替换权重"):
@@ -148,6 +162,9 @@ def upload_weights(item_id: int):
     raw = file.read()
     if len(raw) > config.max_upload_bytes:
         return err("权重文件超过大小上限", 413)
+    onnx_err = _onnx_error(raw)
+    if onnx_err:
+        return err(onnx_err)
     with session_scope() as db:
         item = db.get(ModelVersion, item_id)
         if not item:
@@ -177,6 +194,9 @@ def bind_existing_object(item_id: int):
     object_key = str(json_body().get("object_key") or "").replace("\\", "/").lstrip("/")
     if ".." in object_key.split("/") or not object_key.lower().endswith(".onnx") or not storage.exists(object_key):
         return err("所选 MinIO 对象不存在或不是 .onnx 文件")
+    onnx_err = _onnx_error(storage.get_bytes(object_key))
+    if onnx_err:
+        return err(onnx_err)
     with session_scope() as db:
         item = db.get(ModelVersion, item_id)
         if not item:
@@ -224,6 +244,9 @@ def activate_model(item_id: int):
             target.object_key = canonical_key
         if not target.object_key or not storage.exists(target.object_key):
             return err("该模型尚未上传 .onnx 模型文件，无法启用")
+        onnx_err = _onnx_error(storage.get_bytes(target.object_key))
+        if onnx_err:
+            return err(f"无法启用损坏的 ONNX 模型：{onnx_err}")
         previous = next((m.version for m in db.scalars(select(ModelVersion)).all() if m.enabled), "-")
         for m in db.scalars(select(ModelVersion)).all():
             m.enabled = m.id == item_id
