@@ -4,11 +4,14 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
-# 先加载 infra/.env（中间件凭据），再加载根目录 .env，已存在的环境变量优先
-load_dotenv(os.path.join(os.path.dirname(__file__), "infra", ".env"))
-load_dotenv()
+# 优先级：显式环境变量 > 根目录 .env（非空值） > infra/.env（中间件凭据）
+_ROOT = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(_ROOT, ".env"))
+for _key, _val in dotenv_values(os.path.join(_ROOT, "infra", ".env")).items():
+    if _val and not os.getenv(_key):
+        os.environ[_key] = _val
 
 
 def _int(name: str, default: int) -> int:

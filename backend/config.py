@@ -6,12 +6,14 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
-# 先加载 infra/.env（中间件凭据），再加载根目录 .env（应用配置），已存在的环境变量优先
-load_dotenv(ROOT / "infra" / ".env")
+# 优先级：显式环境变量 > 根目录 .env（非空值） > infra/.env（中间件凭据）
 load_dotenv(ROOT / ".env")
+for _key, _val in dotenv_values(ROOT / "infra" / ".env").items():
+    if _val and not os.getenv(_key):
+        os.environ[_key] = _val
 
 
 def _int(name: str, default: int) -> int:
@@ -68,8 +70,8 @@ class BackendConfig:
     vlm_timeout: float = _float("VLM_TIMEOUT_SECONDS", 20)
     vlm_queue_delay_threshold: int = _int("VLM_QUEUE_DELAY_THRESHOLD", 15)
 
-    weights_dir: str = os.getenv("YOLO_WEIGHTS_DIR", str(ROOT / "storage" / "models"))
-    evidence_dir: str = os.getenv("EVIDENCE_WORK_DIR", str(ROOT / "storage" / "tmp"))
+    weights_dir: str = os.getenv("YOLO_WEIGHTS_DIR") or str(ROOT / "storage" / "models")
+    evidence_dir: str = os.getenv("EVIDENCE_WORK_DIR") or str(ROOT / "storage" / "tmp")
     # 推理引擎仅支持 ONNX（通过 Ultralytics + ONNX Runtime 加载）
     yolo_imgsz: int = _int("YOLO_IMGSZ", 640)
     yolo_batch_size: int = _int("YOLO_INFER_BATCH_SIZE", 1)

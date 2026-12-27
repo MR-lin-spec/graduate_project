@@ -97,7 +97,7 @@ cp infra/.env.example infra/.env && chmod 600 infra/.env   # MySQL / Redis / Min
 cp .env.example .env && chmod 600 .env                     # 应用与算法配置
 ```
 
-配置加载顺序：`backend/config.py` 与前端 `config.py` 均先读 `infra/.env`，再读根目录 `.env`，**已存在的环境变量优先**。两个文件均被 `.gitignore` 排除，严禁提交真实密码与密钥。
+配置加载优先级：**显式环境变量 > 根目录 `.env`（非空值） > `infra/.env`（中间件凭据）**。执行 `scripts/start-all.sh start` 时会自动把 `.env.example` 中的应用/算法配置项补齐到根目录 `.env`（不覆盖已有值）；中间件账号密码只保留在 `infra/.env`。两个文件均被 `.gitignore` 排除，严禁提交真实密码与密钥。
 
 `infra/.env` 关键项（本机开发默认值见 `infra/.env.example`）：
 
@@ -238,8 +238,8 @@ curl -sS -b /tmp/rdi.cookie http://127.0.0.1:8081/api/health
 ```python
 from ultralytics import YOLO
 
-model = YOLO("best.pt")                     # 或自定义结构 + 训练权重的 .pt
-model.names = {0: "crack", 1: "pothole", 2: "rutting", 3: "subsidence", 4: "manhole"}
+model = YOLO("/home/yf/mnt/data/graduate/my-yolo-master/run2/train-ours-RDD2022China/weights/best.pt")                     # 或自定义结构 + 训练权重的 .pt
+model.model.names = {0: "D00", 1: "D10", 2: "D20", 3: "D40"}
 model.export(format="onnx", imgsz=640, opset=17, simplify=False)
 ```
 
@@ -248,50 +248,112 @@ model.export(format="onnx", imgsz=640, opset=17, simplify=False)
 - 单帧自检：`YOLO("best.onnx").predict(cv2.imread("sample.jpg"), imgsz=640, verbose=False)` 能正常输出 `boxes`。
 - **自定义 Ultralytics 模块的处理**：导出后 ONNX 已固化网络结构，部署端不再需要自定义 Python 类；导出失败（不支持的算子、动态 shape、`names` 丢失等）见 [`report/比较通用性的解决建议.md`](./report/比较通用性的解决建议.md)。
 
-#### 步骤 1：MinIO 上要做什么
+#### 步骤 1：MinIO 上要做什么（一句话：放一个 `.onnx` 文件即可）
 
-后端约定的 ONNX 对象路径为 **`models/<模型ID>/<文件名>.onnx`**，桶名由 `infra/.env` 的 `MINIO_BUCKET` 决定（默认 `graduate-video`）。
+后端在 MinIO 中只读取一个固定位置的对象：
 
-先确认 MinIO 与桶可用：
+```text
+桶：graduate-video
+对象：models/<模型ID>/<登记文件名>.onnx
+```
+
+- `<模型ID>`：在「缺陷类别与模型」页新增模型版本后，列表里该行显示的**数字 ID**（例如 `1`）；调用 API 时是 `POST /api/models` 返回的 `item.id`。
+- `<登记文件名>.onnx`：新增模型时表单里填写的**权重文件名**字段 `file`（例如 `road_defect_v2.3.1.onnx`）。
+
+| 页面 / API 字段 | MinIO 对象路径（示例 ID=1） | 数据库字段 | Worker 本地缓存 |
+|---|---|---|---|
+| `file=road_defect_v2.3.1.onnx` | `graduate-video/models/1/road_defect_v2.3.1.onnx` | `models.object_key` | `YOLO_WEIGHTS_DIR/road_defect_v2.3.1.onnx` |
+
+**方式 A（推荐，完全不用手工操作 MinIO）**：通过页面上传，后端自动放好对象并写入数据库。
+
+1. 确认系统已启动：`scripts/start-all.sh start`，浏览器打开 `http://127.0.0.1:8080`，用 `admin / admin123456` 登录。
+2. 进入「缺陷类别与模型」→ 点击新增模型，填写：名称 `RoadDefect-YOLO`、版本 `v2.3.1`、权重文件名 `road_defect_v2.3.1.onnx` → 保存。列表里新增的记录即为 `<模型ID>`（假设是 `1`）。
+3. 在该行点击「上传权重」，选择本地的 `road_defect_v2.3.1.onnx` 文件。后端会把它写入 MinIO `graduate-video/models/1/road_defect_v2.3.1.onnx` 并记录 `models.object_key` 和审计日志。
+4. 点击「启用 / 灰度切换」，此时该版本成为唯一启用的模型。
+
+等价 API 示例（ID 请换成你实际得到的数字）：
+
+```bash
+curl -sS -c /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/login \
+  -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin123456"}'
+curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"RoadDefect-YOLO","version":"v2.3.1","file":"road_defect_v2.3.1.onnx"}'
+curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/upload \
+  -F 'file=@/path/to/road_defect_v2.3.1.onnx'
+curl -sS -b /tmp/rdi.cookie -X POST http://127.0.0.1:8080/api/models/1/activate \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+**方式 B（可选，手工把 ONNX 放进 MinIO）**：适合模型文件已在服务器或需要脚本批量部署。先按上面第 2 步登记模型拿到 ID（假设是 `1`），再用 `bin/mc` 上传到**同一路径**：
 
 ```bash
 curl -fsS http://127.0.0.1:9000/minio/health/ready && echo " MinIO OK"
-bin/mc ls local-minio/                 # 应看到 graduate-video
+bin/mc cp /path/to/road_defect_v2.3.1.onnx \
+  local-minio/graduate-video/models/1/road_defect_v2.3.1.onnx
+bin/mc ls  local-minio/graduate-video/models/1/      # 确认对象存在
 ```
 
-- **方式 A（推荐，后端自动上传到 MinIO）**：先调用 `POST /api/models` 登记模型获得 `<id>`，再调用 `POST /api/models/<id>/upload` 上传 `.onnx`；后端自动执行 `storage.put_bytes("models/<id>/<file>", ...)` 并写入 `models.object_key`，同时记录审计日志。无需手工操作 MinIO。
-- **方式 B（手工把 ONNX 放进 MinIO）**：先 `POST /api/models` 登记得到 `<id>` 与 `file`，再用 `mc` 上传到约定路径：
-
-  ```bash
-  bin/mc cp /path/to/road_defect_v2.3.1.onnx \
-    local-minio/graduate-video/models/<模型ID>/road_defect_v2.3.1.onnx
-  bin/mc stat local-minio/graduate-video/models/<模型ID>/road_defect_v2.3.1.onnx
-  ```
-
-  后端 `_weight_ready()` 与 `_yolo_predictor()` 已支持默认路径回退：只要对象在 `models/<id>/<file>`，`POST /api/models/<id>/activate` 与任务启动即可识别，无需再调 `/upload`。若想显式记录 `object_key`，可再调用一次 `/upload`。
+后端已支持默认路径回退：只要对象位于 `models/<id>/<file>`，直接调用 `POST /api/models/1/activate` 即可启用并启动任务，无需再调 `/upload`；若希望数据库显式记录 `object_key`，可再调用一次 `/upload`。`local-minio` 是本机 `bin/mc` 已配置好的别名（指向 `http://127.0.0.1:9000`，凭据见 `infra/.env`）。
 
 MinIO 注意事项：
 
-- 文件命名建议带版本号与输入尺寸（如 `road_defect_v2.3.1_640.onnx`），上传前后可用 `sha256sum` 校验，避免误传旧模型。
+- 文件名建议带版本号与输入尺寸（如 `road_defect_v2.3.1_640.onnx`），上传前后可用 `sha256sum` 校验，避免误传旧模型。
 - MinIO 无需开放公网读权限，后端通过 SDK 内部读取；Access Key / Secret Key 只在 `infra/.env` 中配置。
 - 删除模型版本时后端会自动删除对应 MinIO 对象；启用中的模型不允许删除。
 - 若修改了 `MINIO_BUCKET`，需同步 `infra/.env` 并重启后端；桶不存在时 `scripts/init-db.py` 会自动创建。
 
-#### 步骤 2：本地配置要修改什么
+#### 步骤 2：本地配置要修改什么（配置文件的确切路径）
 
-修改根目录 `.env`（中间件凭据在 `infra/.env`）：
+项目根目录固定为 `/home/yf/mnt/data/graduate/graduate_project`，涉及两个配置文件：
 
-| 变量 | 默认 | 修改建议 |
-|---|---:|---|
-| `YOLO_WEIGHTS_DIR` | `storage/models` | Worker 从 MinIO 下载 ONNX 的本地缓存目录；需对运行用户可写 |
-| `YOLO_IMGSZ` | `640` | **必须与 ONNX 导出 `imgsz` 一致**；显存不足时在导出与配置中同时改为 `320`/`416` |
-| `YOLO_INFER_BATCH_SIZE` | `1` | 批量大小；低显存保持 `1` |
-| `YOLO_COARSE_THRESHOLD` | `0.35` | 默认粗筛阈值，实际以任务字段 `yolo_threshold` 为准 |
-| `YOLO_UNAVAILABLE_FAIL` | `true` | ONNX 加载失败时任务标记 `failed`；设 `false` 降级为空候选 |
-| `CUDA_VISIBLE_DEVICES` | 未设置 | ONNX Runtime 执行提供程序由 Ultralytics 自动选择（有 CUDA 用 GPU，否则 CPU）；设为 `""` 可强制 CPU |
-| `MAX_UPLOAD_MB` | `200` | 单文件上传上限（含 `.onnx` 模型） |
-| `MINIO_ENDPOINT` / `MINIO_BUCKET` / `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | 见 `infra/.env.example` | 与步骤 1 的桶与凭据保持一致 |
-| `VLM_API_BASE_URL` / `VLM_API_KEY` / `VLM_MODEL` | 空 | 精细判断端点；留空时自动降级为 YOLO 粗筛（见 5.2） |
+| 用途 | 确切路径 | 模板 |
+|---|---|---|
+| **应用与算法配置**（YOLO / VLM / 前后端端口） | `/home/yf/mnt/data/graduate/graduate_project/.env` | `.env.example` |
+| **数据库与中间件凭据**（MySQL / Redis / MinIO） | `/home/yf/mnt/data/graduate/graduate_project/infra/.env` | `infra/.env.example` |
+
+> 如果打开根目录 `.env` 找不到 `YOLO_*` 等变量：执行过一次 `scripts/start-all.sh start` 后，脚本会自动把 `.env.example` 中所有应用/算法配置项**补齐**到 `.env`（不覆盖你已填写的值）；也可以手动把下面整段追加到 `.env`。这些变量在 `backend/config.py` 中都有内置默认值，留空也能运行，只有需要改动时才填实际值。
+
+可直接粘贴到根目录 `.env` 的算法配置片段：
+
+```text
+# ONNX 粗筛推理（仅 .onnx）
+YOLO_WEIGHTS_DIR=storage/models
+YOLO_IMGSZ=640
+YOLO_INFER_BATCH_SIZE=1
+YOLO_COARSE_THRESHOLD=0.35
+YOLO_UNAVAILABLE_FAIL=true
+# CUDA_VISIBLE_DEVICES=""   # 取消注释可强制 ONNX Runtime 使用 CPU
+MAX_UPLOAD_MB=200
+# VLM 精细判断（OpenAI 兼容接口，留空则降级为 YOLO 粗筛）
+VLM_API_BASE_URL=
+VLM_API_KEY=
+VLM_MODEL=
+```
+
+| 变量 | 所在文件 | 默认 | 修改建议 |
+|---|---|---:|---|
+| `YOLO_WEIGHTS_DIR` | 根目录 `.env` | `storage/models` | Worker 从 MinIO 下载 ONNX 的本地缓存目录；需对运行用户可写 |
+| `YOLO_IMGSZ` | 根目录 `.env` | `640` | **必须与 ONNX 导出 `imgsz` 一致**；显存不足时在导出与配置中同时改为 `320`/`416` |
+| `YOLO_INFER_BATCH_SIZE` | 根目录 `.env` | `1` | 批量大小；低显存保持 `1` |
+| `YOLO_COARSE_THRESHOLD` | 根目录 `.env` | `0.35` | 默认粗筛阈值，实际以任务字段 `yolo_threshold` 为准 |
+| `YOLO_UNAVAILABLE_FAIL` | 根目录 `.env` | `true` | ONNX 加载失败时任务标记 `failed`；设 `false` 降级为空候选 |
+| `CUDA_VISIBLE_DEVICES` | 根目录 `.env` | 未设置 | ONNX Runtime 执行提供程序由 Ultralytics 自动选择（有 CUDA 用 GPU，否则 CPU）；设为 `""` 可强制 CPU |
+| `MAX_UPLOAD_MB` | 根目录 `.env` | `200` | 单文件上传上限（含 `.onnx` 模型） |
+| `VLM_API_BASE_URL` / `VLM_API_KEY` / `VLM_MODEL` | 根目录 `.env` | 空 | 精细判断端点；留空时自动降级为 YOLO 粗筛（见 5.2） |
+| `MINIO_ENDPOINT` / `MINIO_BUCKET` / `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | **`infra/.env`** | 见 `infra/.env.example` | MinIO 连接与桶名，由后端内部读取，不在根目录 `.env` 修改 |
+
+查看后端实际生效的配置（确认改对了文件）：
+
+```bash
+cd /home/yf/mnt/data/graduate/graduate_project
+conda run -n yolomaster python -c "
+from backend.config import config
+print('imgsz=', config.yolo_imgsz, 'weights_dir=', config.weights_dir,
+      'minio=', config.minio_endpoint, '/', config.minio_bucket,
+      'vlm=', bool(config.vlm_api_base_url and config.vlm_api_key))
+"
+```
 
 修改 `.env` 后重启后端与 Worker 使配置生效：
 

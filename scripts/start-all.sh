@@ -107,6 +107,53 @@ open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
 }
 
+# 将模板中的应用/算法键补齐到根目录 .env（不覆盖已有值）；
+# 中间件凭据只在 infra/.env 管理，避免根目录 .env 出现空值覆盖 infra/.env。
+ensure_app_env_keys() {
+  "$PY" - <<'PY'
+import os
+infra_keys = set()
+for line in open("infra/.env", encoding="utf-8"):
+    s = line.strip()
+    if s and not s.startswith("#") and "=" in s:
+        infra_keys.add(s.split("=", 1)[0].strip())
+
+target = ".env"
+lines = open(target, encoding="utf-8").read().splitlines()
+# 清理根目录 .env 中与 infra/.env 重复且为空的中间件键
+cleaned = []
+for line in lines:
+    s = line.strip()
+    if s and not s.startswith("#") and "=" in s:
+        k, v = s.split("=", 1)
+        if k.strip() in infra_keys and not v.strip():
+            continue
+    cleaned.append(line)
+keys = set()
+for line in cleaned:
+    s = line.strip()
+    if s and not s.startswith("#") and "=" in s:
+        keys.add(s.split("=", 1)[0].strip())
+missing = []
+for line in open(".env.example", encoding="utf-8"):
+    s = line.strip()
+    if not s or s.startswith("#") or "=" not in s:
+        continue
+    key, value = s.split("=", 1)
+    key, value = key.strip(), value.strip()
+    if key in infra_keys or key in keys:
+        continue
+    keys.add(key)
+    missing.append(f"{key}={value}")
+out = "\n".join(cleaned).rstrip() + "\n"
+if missing:
+    out += "\n# 由 scripts/start-all.sh 从 .env.example 补齐的应用/算法配置\n"
+    out += "\n".join(missing) + "\n"
+open(target, "w", encoding="utf-8").write(out)
+print(f"    已向 {target} 补齐 {len(missing)} 个应用/算法配置项（中间件凭据保留在 infra/.env）")
+PY
+}
+
 check_infra() {
   "$PY" - <<'PY'
 import os, sys
@@ -166,13 +213,14 @@ cmd_start() {
   log "[2/6] 准备环境变量（infra/.env 与 .env）"
   [[ -f infra/.env ]] || { cp infra/.env.example infra/.env && chmod 600 infra/.env && info "已由 infra/.env.example 生成 infra/.env"; }
   [[ -f .env ]] || { cp .env.example .env && chmod 600 .env && info "已由 .env.example 生成 .env"; }
+  ensure_app_env_keys
   CALLER_FLASK_PORT="${FLASK_PORT:-}"
   CALLER_BACKEND_PORT="${BACKEND_PORT:-}"
   set -a
   # shellcheck disable=SC1091
-  source infra/.env
-  # shellcheck disable=SC1091
   source .env
+  # shellcheck disable=SC1091
+  source infra/.env   # 中间件凭据以 infra/.env 为准
   set +a
   [[ -n "$CALLER_FLASK_PORT" ]] && export FLASK_PORT="$CALLER_FLASK_PORT"
   [[ -n "$CALLER_BACKEND_PORT" ]] && export BACKEND_PORT="$CALLER_BACKEND_PORT"
