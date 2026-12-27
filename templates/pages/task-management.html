@@ -1,0 +1,42 @@
+{% extends 'layouts/app-shell.html' %}
+{% from 'components/filter-bar.html' import filter_bar %}
+{% from 'components/data-table.html' import data_table, pagination %}
+{% from 'components/stage-stepper.html' import stage_stepper %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-list-check"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-light-border btn-sm" id="taskRefresh"><i class="bi bi-arrow-clockwise"></i>刷新</button>
+    <button class="btn btn-primary btn-sm" id="taskCreate"><i class="bi bi-plus-lg"></i>新建巡检任务</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title"><i class="bi bi-diagram-3"></i>检测处理阶段</h2><span class="small text-muted-2">解析 → 抽帧 → YOLO 粗筛 → VLM 精细判断 → 待复核 → 完成</span></div>
+  <div class="card-body py-2">{{ stage_stepper(['等待调度', '文件解析', '视频抽帧', 'YOLO 粗筛', 'VLM 精细判断', '待复核', '完成'], 3) }}</div>
+</div>
+
+{% call filter_bar('taskFilter', '搜索任务名称、数据、模型版本...', [
+  {'id':'Status', 'label':'状态', 'options':[['waiting','等待调度'],['parsing','文件解析'],['extracting','视频抽帧'],['yolo','YOLO 粗筛'],['vlm','VLM 精细判断'],['review_pending','待复核'],['done','完成'],['paused','已暂停'],['canceled','已取消'],['failed','失败']]},
+  {'id':'Mode', 'label':'分析模式', 'options':[['yolo_only','yolo_only'],['yolo_crop_vlm','yolo_crop_vlm'],['yolo_full_vlm','yolo_full_vlm'],['temporal_vlm','temporal_vlm']]}
+]) %}
+  <span class="small text-muted-2"><i class="bi bi-info-circle me-1"></i>无数据、无启用模型或阈值非法时禁止启动</span>
+{% endcall %}
+
+<div class="card">
+  {{ data_table('taskTable', [
+    {'label':'任务名称'}, {'label':'数据范围','width':'185px'}, {'label':'模型版本','width':'105px'},
+    {'label':'分析模式','width':'135px'}, {'label':'阶段进度','width':'210px'},
+    {'label':'缺陷数','width':'75px'}, {'label':'降级','width':'105px'},
+    {'label':'状态','width':'105px'}, {'label':'操作','width':'250px'}
+  ]) }}
+  {{ pagination('task') }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/tasks.js') }}"></script>
+{% endblock %}

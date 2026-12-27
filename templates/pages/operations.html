@@ -1,0 +1,53 @@
+{% extends 'layouts/app-shell.html' %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-heart-pulse"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <span class="small text-muted-2"><i class="bi bi-clock me-1"></i>每 10 秒自动刷新</span>
+    <button class="btn btn-light-border btn-sm" id="opsRefresh"><i class="bi bi-arrow-clockwise"></i>刷新状态</button>
+    <button class="btn btn-primary btn-sm" id="opsReload"><i class="bi bi-lightning-charge"></i>触发热重载</button>
+  </div>
+</div>
+
+<div class="alert alert-warning small py-2" id="opsDegradedAlert" style="display:none">
+  <i class="bi bi-exclamation-triangle me-1"></i>VLM 服务处于降级状态：队列积压时自动关闭思考链或保留 YOLO 粗筛结果，缺陷记录标记「未精细判断」。
+</div>
+
+<div class="section-label"><i class="bi bi-hdd-network"></i>基础环境服务 <span class="small text-muted-3 fw-normal">（本地实时探测）</span></div>
+<div class="row g-3" id="opsServices"></div>
+
+<div class="section-label"><i class="bi bi-cpu"></i>AI 推理引擎与队列</div>
+<div class="row g-3" id="opsEngines"></div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header"><h2 class="card-title"><i class="bi bi-speedometer2"></i>资源与队列指标</h2></div>
+      <div class="card-body" id="opsResource"></div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-6">
+    <div class="card h-100">
+      <div class="card-header"><h2 class="card-title"><i class="bi bi-list-ol"></i>处理阶段说明</h2></div>
+      <div class="card-body" id="opsStages"></div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title"><i class="bi bi-clock-history"></i>热重载历史</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>时间</th><th>通知范围</th><th>结果</th><th>详情</th></tr></thead>
+      <tbody id="opsReloadBody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/operations.js') }}"></script>
+{% endblock %}

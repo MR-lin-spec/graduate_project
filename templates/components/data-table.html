@@ -1,0 +1,31 @@
+{% macro data_table(table_id, columns, selectable=false) %}
+<div class="table-wrap">
+  <table class="data-table" id="{{ table_id }}">
+    <thead>
+      <tr>
+        {% if selectable %}<th style="width:36px"><input class="form-check-input" type="checkbox" data-select-all></th>{% endif %}
+        {% for col in columns %}
+        <th {% if col.get('width') %}style="width:{{ col.width }}"{% endif %}>{{ col.label }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody id="{{ table_id }}Body">
+      <tr><td colspan="{{ columns|length + (1 if selectable else 0) }}" class="table-empty-cell">
+        <div class="skeleton mx-auto" style="height:14px;width:60%"></div>
+      </td></tr>
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
+
+{% macro pagination(bar_id) %}
+<div class="pagination-bar" id="{{ bar_id }}Pagination" style="display:none">
+  <span id="{{ bar_id }}PageInfo"></span>
+  <div class="d-flex align-items-center gap-2">
+    <select class="form-select form-select-sm" id="{{ bar_id }}PageSize" style="width:auto">
+      <option value="10">10 条/页</option><option value="20" selected>20 条/页</option><option value="50">50 条/页</option>
+    </select>
+    <ul class="pagination" id="{{ bar_id }}Pager"></ul>
+  </div>
+</div>
+{% endmacro %}

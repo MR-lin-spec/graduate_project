@@ -1,0 +1,20 @@
+{% macro filter_bar(bar_id, placeholder='搜索名称或关键字...', extra_filters=None) %}
+<div class="filter-bar" id="{{ bar_id }}">
+  <div class="filter-row">
+    <input type="search" class="form-control filter-search" id="{{ bar_id }}Search" placeholder="{{ placeholder }}">
+    {% if extra_filters %}
+      {% for f in extra_filters %}
+      <select class="form-select" id="{{ bar_id }}{{ f.id }}" aria-label="{{ f.label }}">
+        <option value="">{{ f.label }}：全部</option>
+        {% for opt in f.options %}
+        <option value="{{ opt[0] }}">{{ opt[1] }}</option>
+        {% endfor %}
+      </select>
+      {% endfor %}
+    {% endif %}
+    <button class="btn btn-light-border btn-sm" type="button" id="{{ bar_id }}Reset"><i class="bi bi-arrow-counterclockwise"></i>重置</button>
+    <span class="filter-spacer"></span>
+    {{ caller() if caller is defined else '' }}
+  </div>
+</div>
+{% endmacro %}

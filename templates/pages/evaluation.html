@@ -1,0 +1,33 @@
+{% extends 'layouts/app-shell.html' %}
+{% from 'components/data-table.html' import data_table %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-graph-up-arrow"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-light-border btn-sm" id="evalRefresh"><i class="bi bi-arrow-clockwise"></i>刷新</button>
+    <button class="btn btn-primary btn-sm" id="evalRun"><i class="bi bi-play-circle"></i>生成版本评估</button>
+  </div>
+</div>
+
+<div class="row g-3 mb-3" id="evalSamples"></div>
+
+<div class="section-label"><i class="bi bi-columns-gap"></i>模型版本指标对比</div>
+<div class="row g-3" id="evalVersionCards"></div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title"><i class="bi bi-table"></i>评估明细</h2></div>
+  {{ data_table('evalTable', [
+    {'label':'模型版本'}, {'label':'评估数据集','width':'220px'},
+    {'label':'Precision','width':'100px'}, {'label':'Recall','width':'90px'}, {'label':'mAP50','width':'90px'},
+    {'label':'VLM 一致率','width':'105px'}, {'label':'时延 / FPS','width':'120px'},
+    {'label':'大小 / 参数量','width':'125px'}, {'label':'显存','width':'85px'}, {'label':'状态','width':'125px'}
+  ]) }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/evaluation.js') }}"></script>
+{% endblock %}

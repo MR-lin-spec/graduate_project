@@ -1,0 +1,22 @@
+{% set STATUS_MAP = {
+  'running': ('info', '运行中', true), 'done': ('success', '完成', false), 'parsed': ('success', '解析完成', false),
+  'success': ('success', '成功', false), 'enabled': ('success', '已启用', false), 'normal': ('success', '正常', false),
+  'waiting': ('warning', '等待调度', false), 'parsing': ('info', '文件解析', true), 'extracting': ('info', '视频抽帧', true),
+  'yolo': ('info', 'YOLO 粗筛', true), 'vlm': ('info', 'VLM 精细判断', true),
+  'review_pending': ('warning', '待复核', false), 'processing': ('info', '处理中', true),
+  'paused': ('neutral', '已暂停', false), 'canceled': ('neutral', '已取消', false), 'offline': ('neutral', '离线', false),
+  'disabled': ('neutral', '未启用', false), 'failed': ('danger', '失败', false), 'degraded': ('warning', '未精细判断', false),
+  'pending': ('warning', '待复核', false), 'confirmed': ('success', '已确认', false),
+  'corrected': ('info', '已修正', false), 'false_positive': ('neutral', '误报', false),
+  'critical': ('danger', '严重', false), 'major': ('warning', '较重', false), 'minor': ('info', '轻微', false),
+  'unknown': ('neutral', '未知', false)
+} %}
+{% macro badge(status, text=None, pulse=None) %}
+  {% set conf = STATUS_MAP.get(status, ('neutral', status, false)) %}
+  {% set tone = conf[0] %}
+  {% set label = text if text is not none else conf[1] %}
+  {% set is_pulse = conf[2] if pulse is none else pulse %}
+  <span class="status-badge {{ tone }} {% if is_pulse %}pulse{% endif %}">
+    <span class="dot"></span>{{ label }}
+  </span>
+{% endmacro %}

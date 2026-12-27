@@ -1,0 +1,39 @@
+{% extends 'layouts/app-shell.html' %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-gear"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-light-border btn-sm" id="settingsReload"><i class="bi bi-lightning-charge"></i>保存并热重载</button>
+    <button class="btn btn-primary btn-sm" id="settingsSave"><i class="bi bi-check2"></i>保存配置</button>
+  </div>
+</div>
+
+<div class="alert alert-info small py-2">
+  <i class="bi bi-info-circle me-1"></i>热重载依次通知 YOLO Worker、VLM Consumer、Saver 与 Flask；配置校验失败时不触发重载，不影响正在运行的任务。
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title"><i class="bi bi-code-slash"></i>运行参数编辑 <span class="small fw-normal text-muted-2">（KEY=VALUE）</span></h2>
+    <span class="small text-muted-2" id="settingsStatus">已加载</span>
+  </div>
+  <div class="card-body"><textarea class="code-editor" id="settingsEditor" spellcheck="false"></textarea></div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title"><i class="bi bi-clock-history"></i>热重载历史</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>时间</th><th>通知范围</th><th>结果</th><th>详情</th></tr></thead>
+      <tbody id="settingsReloadBody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/settings.js') }}"></script>
+{% endblock %}

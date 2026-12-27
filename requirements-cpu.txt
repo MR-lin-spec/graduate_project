@@ -1,0 +1,7 @@
+-r requirements.txt
+
+# 无 NVIDIA GPU 或使用 CPU 推理时使用此清单
+# PyTorch 官方包由目标平台 pip 自动选择；如需固定版本，可在目标机验证后改为精确版本
+torch>=2.6,<2.7
+torchvision>=0.21,<0.22
+torchaudio>=2.6,<2.7

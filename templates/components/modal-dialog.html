@@ -1,0 +1,17 @@
+<!-- 通用弹窗容器：由 ui.js 动态创建/填充 Bootstrap Modal -->
+<div class="modal fade" id="appModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="appModalTitle"><i class="bi bi-sliders"></i><span>标题</span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body" id="appModalBody"></div>
+      <div class="modal-footer">
+        <div id="appModalExtra" class="me-auto"></div>
+        <button type="button" class="btn btn-light-border" data-bs-dismiss="modal" id="appModalCancel">取消</button>
+        <button type="button" class="btn btn-primary" id="appModalSubmit">保存</button>
+      </div>
+    </div>
+  </div>
+</div>

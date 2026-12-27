@@ -1,0 +1,30 @@
+{% extends 'layouts/app-shell.html' %}
+{% from 'components/data-table.html' import data_table %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-people"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-light-border btn-sm" id="userRefresh"><i class="bi bi-arrow-clockwise"></i>刷新</button>
+    <button class="btn btn-primary btn-sm" id="userCreate"><i class="bi bi-person-plus"></i>新建用户</button>
+  </div>
+</div>
+
+<div class="alert alert-info small py-2">
+  <i class="bi bi-shield-check me-1"></i>三级权限：菜单权限、功能权限、数据权限（按项目 / 路段 / 任务限制）；权限变更与敏感操作均记录审计日志。
+</div>
+
+<div class="card">
+  {{ data_table('userTable', [
+    {'label':'用户名','width':'120px'}, {'label':'显示名称','width':'140px'}, {'label':'角色','width':'100px'},
+    {'label':'菜单权限','width':'290px'}, {'label':'数据权限','width':'180px'},
+    {'label':'更新时间','width':'150px'}, {'label':'状态','width':'100px'}, {'label':'操作','width':'175px'}
+  ]) }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/users.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% macro stage_stepper(stages, active_index=0) %}
+<div class="stage-stepper">
+  {% for stage in stages %}
+  <div class="stage-step {% if loop.index0 < active_index %}done{% elif loop.index0 == active_index %}active{% endif %}">
+    <span class="stage-dot">{{ loop.index }}</span>
+    <span class="stage-label">{{ stage }}</span>
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}

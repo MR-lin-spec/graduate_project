@@ -1,0 +1,8 @@
+{% macro empty_state(icon='bi-inbox', title='暂无数据', text='', action='') %}
+<div class="empty-state">
+  <div class="empty-icon"><i class="bi {{ icon }}"></i></div>
+  <h6>{{ title }}</h6>
+  {% if text %}<p>{{ text }}</p>{% endif %}
+  {{ action }}
+</div>
+{% endmacro %}

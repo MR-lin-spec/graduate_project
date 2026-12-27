@@ -1,0 +1,12 @@
+name: graduate-video
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -r requirements.txt
+
+# GPU 环境需另外安装 requirements-gpu.txt 或选择相匹配的 CUDA PyTorch wheel。
+# CPU 环境安装 requirements-cpu.txt。

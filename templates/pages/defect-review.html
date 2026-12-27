@@ -1,0 +1,41 @@
+{% extends 'layouts/app-shell.html' %}
+{% from 'components/filter-bar.html' import filter_bar %}
+{% from 'components/data-table.html' import data_table, pagination %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-exclamation-octagon"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-light-border btn-sm" id="defectRefresh"><i class="bi bi-arrow-clockwise"></i>刷新</button>
+    <button class="btn btn-light-border btn-sm" id="defectExport"><i class="bi bi-download"></i>导出结果</button>
+    <button class="btn btn-success-soft btn-sm" id="defectBatchConfirm"><i class="bi bi-check2-all"></i>批量确认</button>
+    <button class="btn btn-danger-soft btn-sm" id="defectBatchFalse"><i class="bi bi-flag"></i>批量误报回流</button>
+  </div>
+</div>
+
+{% call filter_bar('defectFilter', '搜索编号、路段、桩号或任务...', [
+  {'id':'Severity', 'label':'严重度', 'options':[['critical','严重'],['major','较重'],['minor','轻微']]},
+  {'id':'Review_status', 'label':'复核状态', 'options':[['pending','待复核'],['confirmed','已确认'],['corrected','已修正'],['false_positive','误报']]},
+  {'id':'Category_name', 'label':'缺陷类别', 'options':[['裂缝','裂缝'],['坑槽','坑槽'],['车辙','车辙'],['沉陷','沉陷'],['井盖破损','井盖破损']]},
+  {'id':'Degraded', 'label':'VLM', 'options':[['true','未精细判断'],['false','已精细判断']]},
+  {'id':'Location.road_name', 'label':'路段', 'options':[['G320 沪闵路','G320 沪闵路'],['S103 嘉松南路','S103 嘉松南路'],['X021 亭枫公路','X021 亭枫公路']]}
+]) %}
+  <a href="{{ url_for('preview') }}" class="small"><i class="bi bi-easel2 me-1"></i>叠加预览</a>
+{% endcall %}
+
+<div class="card">
+  {{ data_table('defectTable', [
+    {'label':'截图','width':'76px'}, {'label':'编号 / 类别'}, {'label':'严重度','width':'90px'},
+    {'label':'路段 / 桩号','width':'180px'}, {'label':'YOLO / VLM','width':'120px'},
+    {'label':'任务 / 模型','width':'175px'}, {'label':'检出时间','width':'150px'},
+    {'label':'复核状态','width':'100px'}, {'label':'操作','width':'195px'}
+  ], selectable=true) }}
+  {{ pagination('defect') }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/defects.js') }}"></script>
+{% endblock %}

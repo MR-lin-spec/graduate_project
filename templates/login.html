@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · 道路缺陷巡检智能分析系统</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <style>
+    .login-wrap { min-height: 100vh; display: grid; grid-template-columns: 1.1fr 1fr; }
+    .login-hero { background: radial-gradient(circle at 25% 25%, #17406F, #0B1F3A 65%); color: #fff; display: flex; flex-direction: column; justify-content: center; padding: 60px; }
+    .login-hero h1 { font-size: 30px; font-weight: 700; margin: 18px 0 12px; }
+    .login-hero p { color: #9CBCE3; font-size: 14px; line-height: 1.8; max-width: 440px; }
+    .login-feature { display: flex; gap: 10px; align-items: center; color: #C9DCF4; font-size: 13px; margin-top: 14px; }
+    .login-feature i { color: #38BDF8; font-size: 17px; }
+    .login-form-side { display: grid; place-items: center; background: #F5F7FA; padding: 32px; }
+    .login-card { width: 100%; max-width: 390px; background: #fff; border: 1px solid var(--border-main); border-radius: 16px; box-shadow: var(--shadow-modal); padding: 36px; }
+    @media (max-width: 767.98px) { .login-wrap { grid-template-columns: 1fr; } .login-hero { display: none; } }
+  </style>
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-hero">
+    <div class="d-flex align-items-center gap-3">
+      <div class="brand-logo" style="width:44px;height:44px;flex-basis:44px;font-size:24px"><i class="bi bi-signpost-split-fill"></i></div>
+      <div>
+        <div style="font-size:18px;font-weight:700">道路缺陷巡检智能分析系统</div>
+        <div style="font-size:10px;letter-spacing:1.6px;color:#7FA3D4">ROAD DEFECT INSPECTION · YOLO + VLM</div>
+      </div>
+    </div>
+    <h1>粗筛快速、判定有据、复核可追溯</h1>
+    <p>YOLO 轻量化模型快速产生候选缺陷，VLM 大模型输出类别、严重度与判定依据；结合评定规范 RAG 与人工复核形成养护闭环。</p>
+    <div class="mt-4">
+      <div class="login-feature"><i class="bi bi-images"></i>巡检图片 / 视频上传、EXIF 与桩号元数据</div>
+      <div class="login-feature"><i class="bi bi-journal-text"></i>评定规范 PDF 解析与 RAG 规则注入</div>
+      <div class="login-feature"><i class="bi bi-clipboard2-check"></i>低置信度人工复核、误报回流与模型评估</div>
+    </div>
+  </div>
+  <div class="login-form-side">
+    <div class="login-card">
+      <h2 class="fw-bold mb-1" style="font-size:22px">欢迎登录</h2>
+      <p class="text-muted-2 small mb-4">请使用巡检员、复核员或管理员账号访问道路缺陷巡检工作台</p>
+      <form id="loginForm">
+        <div class="mb-3">
+          <label class="form-label" for="username">用户名<span class="req">*</span></label>
+          <input class="form-control" id="username" name="username" value="admin" required autocomplete="username">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="password">密码<span class="req">*</span></label>
+          <input class="form-control" id="password" name="password" type="password" placeholder="请输入密码" required autocomplete="current-password">
+        </div>
+        <div class="form-check mb-4">
+          <input class="form-check-input" type="checkbox" id="remember" checked>
+          <label class="form-check-label small text-muted-2" for="remember">记住登录状态</label>
+        </div>
+        <button class="btn btn-primary w-100" type="submit" id="loginSubmit"><i class="bi bi-box-arrow-in-right"></i>登录系统</button>
+        {% if demo_mode %}
+        <div class="alert alert-warning small mt-3 mb-0 py-2">
+          <i class="bi bi-info-circle me-1"></i>当前为<strong>前端演示模式</strong>，未接入认证后端；点击登录或下方按钮即可进入工作台。
+        </div>
+        <button class="btn btn-outline-primary w-100 mt-2 btn-sm" type="button" id="demoEnterBtn">直接进入演示工作台</button>
+        {% endif %}
+      </form>
+    </div>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/api.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ui.js') }}"></script>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  function enter() {
+    const btn = document.getElementById('loginSubmit');
+    btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>进入中...';
+    API.post('/api/login', { username: document.getElementById('username').value }).then(() => {
+      location.href = '/dashboard';
+    }).catch(() => { btn.disabled = false; btn.innerHTML = '<i class="bi bi-box-arrow-in-right"></i>登录系统'; });
+  }
+  document.getElementById('loginForm').addEventListener('submit', (e) => { e.preventDefault(); enter(); });
+  const demo = document.getElementById('demoEnterBtn');
+  if (demo) demo.addEventListener('click', enter);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{% macro defect_card(defect) %}
+<div class="defect-mini-card" data-defect-id="{{ defect.id }}">
+  <div class="defect-mini-thumb d-grid place-items-center"><i class="bi bi-exclamation-octagon"></i></div>
+  <div class="min-w-0 flex-grow-1">
+    <div class="d-flex justify-content-between align-items-center gap-2">
+      <span class="fw-semibold small">{{ defect.category_name }}</span>
+      <span class="severity-badge {{ 'danger' if defect.severity == 'critical' else 'warning' if defect.severity == 'major' else 'info' }}">
+        {{ '严重' if defect.severity == 'critical' else '较重' if defect.severity == 'major' else '轻微' }}
+      </span>
+    </div>
+    <div class="text-muted-2 mt-1" style="font-size:11px">{{ defect.location.road_name }} · {{ defect.location.stake }}</div>
+    <div class="text-muted-3" style="font-size:10px">{{ defect.created_at }}</div>
+  </div>
+</div>
+{% endmacro %}

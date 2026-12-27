@@ -1,0 +1,18 @@
+{% macro preview_card(index, title='选择检测数据', code='VIEW 01') %}
+<div class="preview-card" data-slot="{{ index }}">
+  <div class="preview-stage">
+    <div class="preview-canvas" data-preview-canvas="{{ index }}">
+      <div class="preview-empty"><i class="bi bi-easel2"></i><span>{{ title }}</span></div>
+    </div>
+    <div class="preview-overlay-top">
+      <span class="status-badge info"><span class="dot"></span>叠加预览</span>
+      <div class="video-tools">
+        <button type="button" data-action="select-data" data-slot="{{ index }}" title="切换数据"><i class="bi bi-grid"></i></button>
+        <button type="button" data-action="fullscreen" data-slot="{{ index }}" title="全屏"><i class="bi bi-arrows-fullscreen"></i></button>
+        <button type="button" data-action="clear" data-slot="{{ index }}" title="关闭"><i class="bi bi-x"></i></button>
+      </div>
+    </div>
+    <div class="preview-overlay-bottom"><span>{{ code }}</span><span class="preview-time">--:--:--</span></div>
+  </div>
+</div>
+{% endmacro %}

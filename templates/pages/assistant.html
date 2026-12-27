@@ -1,0 +1,54 @@
+{% extends 'layouts/app-shell.html' %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-robot"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <span class="status-badge success"><span class="dot"></span>SSE 流式就绪</span>
+  </div>
+</div>
+
+<div class="chat-layout">
+  <aside class="chat-sidebar">
+    <button class="btn btn-primary w-100" id="assistantNewSession"><i class="bi bi-plus-lg"></i>新的巡检咨询</button>
+    <div class="chat-tabs">
+      <button class="chat-tab active" data-mode="query"><i class="bi bi-search me-1"></i>业务查询</button>
+      <button class="chat-tab" data-mode="draft"><i class="bi bi-list-task me-1"></i>创建任务草稿</button>
+    </div>
+    <div class="small text-muted-2 fw-semibold px-2 mb-2"><i class="bi bi-clock-history me-1"></i>历史会话</div>
+    <div class="chat-history" id="assistantHistory"></div>
+  </aside>
+
+  <section class="chat-panel">
+    <div class="chat-panel-header">
+      <div class="d-flex align-items-center gap-2">
+        <span class="stat-icon blue" style="width:30px;height:30px;flex-basis:30px;font-size:15px"><i class="bi bi-robot"></i></span>
+        <div>
+          <div class="fw-bold" style="font-size:14px">道路巡检智能助手</div>
+          <div class="text-muted-3" style="font-size:11px" id="assistantModeHint">查询任务、缺陷统计、路段桩号与规范规则</div>
+        </div>
+      </div>
+      <button class="btn btn-light-border btn-sm" id="assistantClear"><i class="bi bi-eraser"></i>清空对话</button>
+    </div>
+    <div class="chat-messages" id="assistantMessages"></div>
+    <div class="chat-composer">
+      <div class="chat-input-wrap">
+        <textarea id="assistantInput" rows="1" placeholder="向巡检助手提问...（Enter 发送，Shift+Enter 换行）"></textarea>
+        <button class="chat-send" id="assistantSendBtn" type="button" title="发送"><i class="bi bi-send-fill"></i></button>
+      </div>
+      <div class="chat-quick">
+        <button class="chat-quick-chip" data-prompt="统计严重缺陷和待复核数量">统计严重缺陷和待复核数量</button>
+        <button class="chat-quick-chip" data-prompt="查看当前检测任务进度">查看当前检测任务进度</button>
+        <button class="chat-quick-chip" data-prompt="用 G320 图片创建坑槽检测任务" data-draft="1"><i class="bi bi-magic me-1"></i>创建检测任务草稿</button>
+      </div>
+      <div class="text-center text-muted-3 mt-2" style="font-size:10px">AI 生成结果仅供巡检参考，正式养护决策请结合人工复核与现场核查。</div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/assistant.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,7 @@
+{% set SEVERITY_MAP = {
+  'critical': ('danger', '严重'), 'major': ('warning', '较重'), 'minor': ('info', '轻微')
+} %}
+{% macro severity(severity, text=None) %}
+  {% set conf = SEVERITY_MAP.get(severity, ('neutral', severity or '未知')) %}
+  <span class="severity-badge {{ conf[0] }}"><i class="bi bi-exclamation-circle"></i>{{ text or conf[1] }}</span>
+{% endmacro %}

@@ -1,0 +1,32 @@
+<aside class="app-sidebar" id="appSidebar" aria-label="主导航">
+  <div class="sidebar-brand">
+    <div class="brand-logo"><i class="bi bi-camera-video-fill"></i></div>
+    <div class="brand-text">
+      <div class="brand-title">道路缺陷巡检系统</div>
+      <div class="brand-subtitle">Road Defect Inspection</div>
+    </div>
+  </div>
+  <nav class="sidebar-scroll">
+    {% for group in nav_groups %}
+      <div class="sidebar-group-title">{{ group.title }}</div>
+      {% for item in group['items'] %}
+        <a class="sidebar-item {% if item.endpoint == active_endpoint %}active{% endif %}"
+           href="{{ url_for(item.endpoint) }}" data-nav="{{ item.endpoint }}"
+           title="{{ item.label }}" {% if item.get('admin_only') %}data-role="admin"{% endif %}>
+          <i class="bi {{ item.icon }}"></i>
+          <span>{{ item.label }}</span>
+        </a>
+      {% endfor %}
+    {% endfor %}
+  </nav>
+  <div class="sidebar-footer">
+    <div class="sidebar-avatar" id="sidebarAvatar">管</div>
+    <div class="sidebar-user-meta">
+      <div class="sidebar-user-name" id="sidebarUserName">系统管理员</div>
+      <div class="sidebar-user-role" id="sidebarUserRole">演示账号 · 全部权限</div>
+    </div>
+    <button class="topbar-icon-btn ms-auto" type="button" id="sidebarLogoutBtn" title="退出登录" style="color:#8FB0D8">
+      <i class="bi bi-box-arrow-right icon-16"></i>
+    </button>
+  </div>
+</aside>

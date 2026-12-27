@@ -1,0 +1,9 @@
+{% macro evidence_card(title, icon='bi-image', hint='', element_id=None) %}
+<div class="evidence-card" {% if element_id %}id="{{ element_id }}"{% endif %}>
+  <div class="evidence-thumb d-grid place-items-center">
+    <i class="bi {{ icon }}"></i>
+    <span class="evidence-hint">{{ hint }}</span>
+  </div>
+  <div class="evidence-title">{{ title }}</div>
+</div>
+{% endmacro %}

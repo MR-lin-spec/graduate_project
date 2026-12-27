@@ -1,0 +1,47 @@
+{% extends 'layouts/app-shell.html' %}
+{% from 'components/filter-bar.html' import filter_bar %}
+{% from 'components/data-table.html' import data_table, pagination %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-cpu"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-light-border btn-sm" id="modelsRefresh"><i class="bi bi-arrow-clockwise"></i>刷新</button>
+    <button class="btn btn-primary btn-sm" id="categoryCreate"><i class="bi bi-plus-lg"></i>新建缺陷类别</button>
+    <button class="btn btn-outline-primary btn-sm" id="modelCreate"><i class="bi bi-box-arrow-in-up"></i>登记模型版本</button>
+  </div>
+</div>
+
+<div class="section-label"><i class="bi bi-tags"></i>缺陷类别字典</div>
+<div class="card">
+  {{ data_table('categoryTable', [
+    {'label':'类别名称'}, {'label':'编码','width':'120px'}, {'label':'定义','width':'320px'},
+    {'label':'严重度规则','width':'340px'}, {'label':'状态','width':'100px'}, {'label':'操作','width':'145px'}
+  ]) }}
+</div>
+
+<div class="section-label"><i class="bi bi-boxes"></i>YOLO 模型版本与灰度切换</div>
+<div class="card">
+  {{ data_table('modelTable', [
+    {'label':'模型 / 版本','width':'190px'}, {'label':'权重文件','width':'190px'},
+    {'label':'参数量 / 大小','width':'130px'}, {'label':'mAP50 / 一致率','width':'140px'},
+    {'label':'时延 / FPS','width':'130px'}, {'label':'创建时间','width':'150px'},
+    {'label':'状态','width':'125px'}, {'label':'操作','width':'230px'}
+  ]) }}
+  {{ pagination('model') }}
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title"><i class="bi bi-chat-square-quote"></i>VLM 提示词模板与结构化输出要求</h2><span class="small text-muted-2">输出 defect_type / severity / basis / confidence</span></div>
+  <div class="card-body">
+    <textarea class="form-control" id="vlmPromptEditor" rows="3"></textarea>
+    <div class="mt-2 d-flex justify-content-end"><button class="btn btn-primary btn-sm" id="vlmPromptSave"><i class="bi bi-check2"></i>保存提示词</button></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/models.js') }}"></script>
+{% endblock %}

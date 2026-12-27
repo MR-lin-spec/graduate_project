@@ -1,0 +1,8 @@
+-r requirements.txt
+
+# 本机实测基线：NVIDIA Quadro P2200，CUDA 12.4 PyTorch 包
+# 不同显存或旧驱动机器可改为匹配版本；不要同时安装 CPU 和 GPU 两套 torch 包
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+torchvision==0.21.0+cu124
+torchaudio==2.6.0+cu124

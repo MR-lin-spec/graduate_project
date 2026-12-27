@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node (仅提交 package-lock.json 与 static/vendor 下的构建产物)
+node_modules/
+
+# 本地环境变量与密钥（严禁提交）
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 运行产物
+instance/
+logs/
+*.log
+*.pid
+
+# 本机下载的可执行文件与虚拟环境（不提交二进制与符号链接）
+bin/
+.venv/
+venv/
+
+# IDE 设备元数据与临时目录
+.marscode/
+tmp/aha/

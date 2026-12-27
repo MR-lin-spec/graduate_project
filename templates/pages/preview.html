@@ -1,0 +1,79 @@
+{% extends 'layouts/app-shell.html' %}
+{% block body_class %}preview-page{% endblock %}
+{% block content_class %}p-0{% endblock %}
+
+{% block content %}
+<div class="preview-header">
+  <div>
+    <h1><i class="bi bi-easel2 me-2 text-info"></i>检测结果预览与叠加</h1>
+    <div class="sub">DEFECT OVERLAY · ROI / BBOX / SEVERITY / TIMELINE</div>
+  </div>
+  <div class="d-flex align-items-center gap-2 flex-wrap">
+    <select class="form-select form-select-sm preview-dark-select" id="previewDataSelect" style="width:auto"></select>
+    <select class="form-select form-select-sm preview-dark-select" id="previewDefectSelect" style="width:auto"><option value="">定位缺陷</option></select>
+    <button class="preview-dark-btn" data-layout="1">单路</button>
+    <button class="preview-dark-btn" data-layout="2">双路</button>
+    <button class="preview-dark-btn" id="previewToggleRoi"><i class="bi bi-bounding-box"></i>显示 ROI</button>
+    <button class="preview-dark-btn" id="previewToggleLabels"><i class="bi bi-tags"></i>显示标签</button>
+    <button class="preview-dark-btn" id="previewRefresh"><i class="bi bi-arrow-clockwise"></i></button>
+  </div>
+</div>
+
+<div class="preview-layout">
+  <!-- 左侧：统计与图层控制 -->
+  <div>
+    <div class="preview-panel mb-3">
+      <div class="preview-panel-title">叠加图层与图例</div>
+      <div class="preview-metric"><span><i class="bi bi-square text-success me-1"></i>轻微缺陷</span><span class="tabular" id="previewMinor">0</span></div>
+      <div class="preview-metric"><span><i class="bi bi-square text-warning me-1"></i>较重缺陷</span><span class="tabular" id="previewMajor">0</span></div>
+      <div class="preview-metric"><span><i class="bi bi-square text-danger me-1"></i>严重缺陷</span><span class="tabular" id="previewCritical">0</span></div>
+      <div class="preview-metric"><span><i class="bi bi-dash text-info me-1"></i>ROI 检测区域</span><span class="tabular">虚线框</span></div>
+      <div class="mt-2 small" style="color:#86A9D4;font-size:11px">缺陷框坐标与缺陷记录一致；不同严重度采用绿 / 橙 / 红高对比颜色。</div>
+    </div>
+    <div class="preview-panel">
+      <div class="preview-panel-title">当前数据元信息</div>
+      <div id="previewMeta" class="small" style="color:#A8C6E8;line-height:1.9"></div>
+    </div>
+  </div>
+
+  <!-- 中央：叠加画布 -->
+  <div>
+    <div class="preview-grid" id="previewGrid">
+      <div class="preview-card" data-slot="1">
+        <div class="preview-stage">
+          <div class="preview-canvas" data-preview-canvas="1"><div class="preview-empty"><i class="bi bi-easel2"></i><span>选择检测数据</span></div></div>
+          <div class="preview-overlay-top"><span class="status-badge info"><span class="dot"></span>叠加预览</span>
+            <div class="video-tools"><button type="button" data-action="fullscreen" data-slot="1" title="全屏"><i class="bi bi-arrows-fullscreen"></i></button></div>
+          </div>
+          <div class="preview-overlay-bottom"><span id="previewCode1">VIEW 01</span><span class="preview-time">--:--:--</span></div>
+        </div>
+      </div>
+      <div class="preview-card" data-slot="2" style="display:none">
+        <div class="preview-stage">
+          <div class="preview-canvas" data-preview-canvas="2"><div class="preview-empty"><i class="bi bi-easel2"></i><span>选择检测数据</span></div></div>
+          <div class="preview-overlay-top"><span class="status-badge info"><span class="dot"></span>叠加预览</span>
+            <div class="video-tools"><button type="button" data-action="fullscreen" data-slot="2" title="全屏"><i class="bi bi-arrows-fullscreen"></i></button></div>
+          </div>
+          <div class="preview-overlay-bottom"><span>VIEW 02</span><span class="preview-time">--:--:--</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="preview-timeline">
+      <i class="bi bi-play-circle text-info"></i>
+      <span id="previewTimeLabel">00:00</span>
+      <input type="range" id="previewTimeline" min="0" max="96" value="0">
+      <span id="previewDurationLabel">01:36</span>
+      <span class="badge bg-info" id="previewFrameHint">定位到缺陷出现时间</span>
+    </div>
+  </div>
+
+  <!-- 右侧：缺陷列表 -->
+  <div class="preview-panel">
+    <div class="preview-panel-title"><span>缺陷清单</span><span class="small" style="color:#86A9D4" id="previewDefectCount">0 条</span></div>
+    <div id="previewDefectList" style="max-height:calc(100vh - 210px);overflow-y:auto"></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/preview.js') }}"></script>
+{% endblock %}

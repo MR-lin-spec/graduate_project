@@ -1,0 +1,41 @@
+{% extends 'layouts/app-shell.html' %}
+{% from 'components/filter-bar.html' import filter_bar %}
+{% from 'components/data-table.html' import data_table, pagination %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-journal-text"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-light-border btn-sm" id="standardsRefresh"><i class="bi bi-arrow-clockwise"></i>刷新</button>
+    <button class="btn btn-primary btn-sm" id="standardUpload"><i class="bi bi-upload"></i>上传评定规范 PDF</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title"><i class="bi bi-folder2-open"></i>规范文档</h2><span class="small text-muted-2">PDF → 文本提取 → 分块 → 规则提取 → 向量化</span></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>文档名称</th><th>大小</th><th>分块</th><th>规则</th><th>绑定任务</th><th>解析状态</th><th>更新时间</th><th>操作</th></tr></thead>
+      <tbody id="standardsBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title"><i class="bi bi-list-ul"></i>评定规则知识库</h2></div>
+  {% call filter_bar('ruleFilter', '搜索规则编号、标题或判定依据...', [
+    {'id':'Status', 'label':'状态', 'options':[['enabled','已启用'],['pending','待处理']]}
+  ]) %}{% endcall %}
+  {{ data_table('ruleTable', [
+    {'label':'规则编号','width':'110px'}, {'label':'规则标题'}, {'label':'规则内容'},
+    {'label':'严重度判定依据','width':'140px'}, {'label':'状态','width':'100px'}
+  ]) }}
+  {{ pagination('rule') }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/standards.js') }}"></script>
+{% endblock %}

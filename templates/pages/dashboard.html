@@ -1,0 +1,83 @@
+{% extends 'layouts/app-shell.html' %}
+{% from 'components/stat-card.html' import stat_card %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-grid-1x2"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <div class="btn-group btn-group-sm" id="rangeButtons">
+      <button class="btn btn-light-border active" data-range="today">今日</button>
+      <button class="btn btn-light-border" data-range="7d">近 7 日</button>
+      <button class="btn btn-light-border" data-range="30d">近 30 日</button>
+    </div>
+    <div class="form-check form-switch ms-2 align-self-center">
+      <input class="form-check-input" type="checkbox" id="autoRefreshSwitch" checked>
+      <label class="form-check-label small text-muted-2" for="autoRefreshSwitch">自动刷新</label>
+    </div>
+    <button class="btn btn-light-border btn-sm" id="dashboardRefreshBtn"><i class="bi bi-arrow-clockwise"></i>刷新</button>
+  </div>
+</div>
+
+<div class="row g-3 mb-3">
+  {{ stat_card('bi-images', '上传检测数据', '0', '项', 'blue', '图片 -- 张 · 视频 -- 个', 'statData') }}
+  {{ stat_card('bi-list-check', '运行中任务', '0', '', 'cyan', '共 -- 个巡检任务', 'statTasks') }}
+  {{ stat_card('bi-exclamation-octagon', '今日缺陷 / 严重', '0', '条', 'orange', '严重 -- 条', 'statDefects') }}
+  {{ stat_card('bi-clipboard2-check', '待复核缺陷', '0', '条', 'red', '降级未精细判断 -- 条', 'statReview') }}
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-8">
+    <div class="card h-100">
+      <div class="card-header"><h2 class="card-title"><i class="bi bi-graph-up"></i>缺陷检出趋势</h2><span class="small text-muted-2" id="trendRangeLabel">今日按小时统计</span></div>
+      <div class="card-body"><div id="dashboardTrend" style="min-height:220px"></div></div>
+    </div>
+  </div>
+  <div class="col-12 col-xl-4">
+    <div class="card h-100">
+      <div class="card-header"><h2 class="card-title"><i class="bi bi-pie-chart"></i>严重度分布</h2><a href="{{ url_for('defects') }}" class="small">缺陷中心</a></div>
+      <div class="card-body"><div id="dashboardSeverity"></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-4">
+    <div class="card h-100">
+      <div class="card-header"><h2 class="card-title"><i class="bi bi-bar-chart"></i>缺陷类型分布</h2><span class="small text-muted-2">TOP 6</span></div>
+      <div class="card-body"><div id="dashboardCategory"></div></div>
+    </div>
+  </div>
+  <div class="col-12 col-xl-4">
+    <div class="card h-100">
+      <div class="card-header"><h2 class="card-title"><i class="bi bi-signpost-split"></i>路段分布</h2><span class="small text-muted-2">按路线聚合</span></div>
+      <div class="card-body"><div id="dashboardRoad"></div></div>
+    </div>
+  </div>
+  <div class="col-12 col-xl-4">
+    <div class="card h-100">
+      <div class="card-header"><h2 class="card-title"><i class="bi bi-shield-exclamation"></i>质量与降级</h2></div>
+      <div class="card-body" id="dashboardQuality"></div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title"><i class="bi bi-clock-history"></i>最新缺陷记录</h2>
+    <a href="{{ url_for('defects') }}" class="small">进入复核中心 <i class="bi bi-arrow-right"></i></a>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>编号</th><th>缺陷类别</th><th>严重度</th><th>路段 / 桩号</th><th>VLM</th><th>复核状态</th><th>检出时间</th></tr></thead>
+      <tbody id="dashboardRecentBody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/dashboard.js') }}"></script>
+{% endblock %}

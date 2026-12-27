@@ -1,0 +1,44 @@
+{% extends 'layouts/app-shell.html' %}
+{% from 'components/filter-bar.html' import filter_bar %}
+{% from 'components/data-table.html' import data_table, pagination %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-title-wrap">
+    <div class="page-title-icon"><i class="bi bi-images"></i></div>
+    <div><h1 class="page-title">{{ page_title }}</h1><p class="page-subtitle">{{ page_subtitle }}</p></div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-light-border btn-sm" id="dataRefresh"><i class="bi bi-arrow-clockwise"></i>刷新</button>
+    <button class="btn btn-light-border btn-sm" id="dataExport"><i class="bi bi-download"></i>导出清单</button>
+    <button class="btn btn-primary btn-sm" id="dataUpload"><i class="bi bi-upload"></i>上传图片 / 视频</button>
+  </div>
+</div>
+
+<div class="upload-dropzone mb-3" id="dataDropzone">
+  <i class="bi bi-cloud-arrow-up"></i>
+  <div class="fw-semibold">拖拽图片、压缩包或视频到此处，或点击上传</div>
+  <div class="small text-muted-2 mt-1">支持 JPG / PNG / ZIP / MP4 / AVI / MOV；自动读取 EXIF、GPS、采集时间并提示重复文件</div>
+  <input type="file" id="dataFileInput" hidden multiple accept=".jpg,.jpeg,.png,.bmp,.webp,.zip,.mp4,.avi,.mov">
+</div>
+
+{% call filter_bar('dataFilter', '搜索文件名、道路、桩号或路线编码...', [
+  {'id':'Kind', 'label':'类型', 'options':[['image','图片/压缩包'],['video','视频'],['rtsp','RTSP 扩展']]},
+  {'id':'Status', 'label':'解析状态', 'options':[['parsed','解析完成'],['failed','解析失败'],['offline','离线']]}
+]) %}
+  <span class="small text-muted-2"><i class="bi bi-info-circle me-1"></i>已关联任务的数据受删除保护；无法解析的文件保留原文件与错误原因</span>
+{% endcall %}
+
+<div class="card">
+  {{ data_table('dataTable', [
+    {'label':'预览','width':'76px'}, {'label':'文件名'}, {'label':'类型','width':'100px'},
+    {'label':'道路 / 桩号','width':'190px'}, {'label':'车道 / 方向','width':'140px'},
+    {'label':'GPS / 采集时间','width':'170px'}, {'label':'分辨率 / 时长','width':'125px'},
+    {'label':'解析状态','width':'110px'}, {'label':'操作','width':'195px'}
+  ]) }}
+  {{ pagination('data') }}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/pages/data-management.js') }}"></script>
+{% endblock %}
