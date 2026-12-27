@@ -1,0 +1,377 @@
+# 道路缺陷巡检智能分析系统
+
+> 更新日期：2026-12-27
+> 面向道路巡检图片/视频，采用 **YOLO 轻量化粗筛 + VLM 精细判断 + 规范 RAG + 人工复核**，输出缺陷类别、严重度、判定依据、证据图/证据视频与巡检报告。
+> 技术栈：Flask 3 + Bootstrap 5.3.3 + SQLAlchemy 2 + MySQL 8.4 + Redis 7.4 + MinIO + Ultralytics YOLO + OpenAI 兼容 VLM。
+
+---
+
+## 1. 项目介绍
+
+### 1.1 业务链路
+
+```text
+图片 / 压缩包 / 视频 / RTSP 上传
+  ↓  EXIF/GPS 解析、MinIO 存储、MySQL 元数据
+巡检检测任务（模型、阈值、ROI、抽帧、RAG、证据视频开关）
+  ↓  Redis 队列 → Worker
+YOLO 粗筛（ROI 过滤、跨帧去重、轨迹聚合）
+  ↓
+VLM 精细判断（裁剪/全帧 + 规范 RAG 规则注入；不可用时降级保留 YOLO 结果）
+  ↓  类别 / 严重度 / 判定依据 / 置信度 / 几何量化 / 参数快照
+MySQL 缺陷落库 + MinIO 裁剪图/叠加图/证据视频（FFmpeg 前后约 10s MP4）
+  ↓
+人工复核（确认/修正/误报/备注）→ 样本回流 → 审计日志
+  ↓
+巡检报告（PDF/Excel/JSON/CSV）与模型版本评估、灰度切换
+```
+
+### 1.2 角色与核心功能
+
+| 角色 | 职责 |
+|---|---|
+| 巡检员 | 上传检测数据、创建/启停任务、查看缺陷与预览、导出报告、使用巡检助手 |
+| 复核员 | 缺陷复核确认/修正、误报标记、样本回流 |
+| 管理员 | 用户与权限、缺陷类别、YOLO 模型版本与权重、VLM 提示词、评定规范、系统配置与热重载、审计日志 |
+
+系统包含 14 个业务页面（仪表板、运行监控、检测数据、检测任务、结果预览、缺陷复核、报告导出、类别与模型、规范与 RAG、模型评估、巡检助手、用户权限、审计日志、系统配置）+ 登录页，全部 REST/SSE 接口在 `backend/routes/`。
+
+### 1.3 目录结构
+
+```text
+graduate_project/
+├── app.py                    # 前端 Flask 入口：页面路由 + 演示 API + 真实后端全量代理
+├── config.py                 # 前端配置（读取 infra/.env 与 .env）
+├── demo_data.py              # 演示数据，同时是前后端字段契约参考
+├── backend/                  # 真实后端服务（独立 Flask 应用 + Worker）
+│   ├── app.py / worker.py    # 应用工厂 / Redis 队列消费者
+│   ├── orm.py / db.py        # 15 张业务表 ORM 与会话管理
+│   ├── pipeline.py           # 解析、YOLO、VLM、证据、单次持久化（算法接口所在）
+│   ├── rag.py / reports.py / assistant.py
+│   ├── security.py / cache.py / storage.py / serializers.py
+│   └── routes/               # 12 个 REST/SSE 蓝图
+├── templates/ / static/      # Jinja 模板、本地化 Bootstrap 5.3.3、原生 JS/SVG
+├── infra/                    # MySQL/Redis/MediaMTX/MinIO 启动脚本与 .env.example
+├── scripts/                  # init-db.py、start-backend.sh、JS 检查与 vendor 同步
+├── tests/                    # smoke_test.py（演示态）、backend_smoke_test.py（真实链路）
+└── report/                   # 需求、环境、前后端架构、算法接口与技术文档
+```
+
+### 1.4 两种运行模式
+
+| `BACKEND_API_BASE_URL` | 模式 | 数据来源 | 说明 |
+|---|---|---|---|
+| 留空 | 演示模式 | `demo_data.DEMO` 内存数据，`meta.source="demo"` | 无需后端即可独立预览；登录不做凭据校验 |
+| `http://127.0.0.1:8081` | 真实模式 | MySQL + MinIO，`meta.source="mysql"` | `app.py` 将全部 `/api/*`（含上传、SSE、Cookie）转发后端 |
+
+切换只需修改根目录 `.env`，前端页面与 JS 无需改动。
+
+---
+
+## 2. 环境准备
+
+- **Python 环境**：Conda `yolomaster`（Python 3.12.4，已装 Flask 3.1.2、SQLAlchemy 2.1.10、PyMySQL、redis、minio、PyTorch 2.6+cu124、Ultralytics 8.4.199、OpenCV、Pillow、psutil、python-dotenv 等）；不要重复安装已有核心包。
+- **基础服务**：Docker（MySQL 8.4、Redis 7.4、MediaMTX）+ 本机原生 MinIO 二进制 `bin/minio`（`infra/start-minio.sh` 启动）。
+- **系统工具**：FFmpeg 4.4.2（抽帧/证据视频）、`pdftotext`（规范 PDF 文本层）、LibreOffice（PDF 报告生成，缺失时 PDF 导出会报明确错误，Excel/JSON 仍可用）。
+- **端口一览**：
+
+| 服务 | 端口 | 说明 |
+|---|---:|---|
+| 前端 Flask | 8080 | 页面与统一 `/api/*` 入口 |
+| 后端 Flask | 8081 | 真实业务 API 与 SSE |
+| MySQL | 3306 | `graduate_video` 库，15 张业务表 |
+| Redis | 6379 | 任务队列、Pub/Sub、去重锁、心跳 |
+| MinIO API / Console | 9000 / 9001 | 对象存储与控制台，桶 `graduate-video` |
+| MediaMTX | 8554 / 8888 / 8889 / 9997 | 可选 RTSP/HLS/WebRTC/API |
+
+---
+
+## 3. 数据库与中间件：启动与配置
+
+### 3.1 配置文件
+
+```bash
+cd /home/yf/mnt/data/graduate/graduate_project
+cp infra/.env.example infra/.env && chmod 600 infra/.env   # MySQL / Redis / MinIO 凭据
+cp .env.example .env && chmod 600 .env                     # 应用与算法配置
+```
+
+配置加载顺序：`backend/config.py` 与前端 `config.py` 均先读 `infra/.env`，再读根目录 `.env`，**已存在的环境变量优先**。两个文件均被 `.gitignore` 排除，严禁提交真实密码与密钥。
+
+`infra/.env` 关键项（本机开发默认值见 `infra/.env.example`）：
+
+| 变量 | 用途 |
+|---|---|
+| `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_DATABASE` | 默认 `127.0.0.1:3306` / `graduate_video` |
+| `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_ROOT_PASSWORD` | 应用账号 `graduate_app` 与初始化 root 口令 |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | 默认 `127.0.0.1:6379`，必须保留密码认证 |
+| `MINIO_ENDPOINT` / `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` / `MINIO_BUCKET` | 默认 `127.0.0.1:9000` / `graduate-video` |
+| `MINIO_DATA_DIR` / `MINIO_BIND_ADDRESS` | MinIO 数据目录与绑定地址（默认回环地址） |
+
+### 3.2 启动基础服务
+
+```bash
+infra/start-infra.sh
+```
+
+该脚本会**删除并重建** `graduate-video-mysql`、`graduate-video-redis`、`graduate-video-mediamtx` 容器（数据卷保留），再启动本机 `bin/minio`。单独重启 MinIO 用 `infra/start-minio.sh`。
+
+### 3.3 初始化业务表与账号
+
+```bash
+conda activate yolomaster
+python scripts/init-db.py
+```
+
+幂等创建 15 张业务表（`users`、`datasets`、`categories`、`models`、`tasks`、`defects`、`standards`、`rules`、`evaluations`、`reports`、`audit_logs`、`chat_sessions`、`chat_messages`、`feedback_samples`、`system_settings`），并写入 6 个缺陷类别、三级账号、占位模型与默认配置。
+
+初始密码从根目录 `.env` 的 `INIT_ADMIN_PASSWORD`、`INIT_REVIEWER_PASSWORD`、`INIT_INSPECTOR_PASSWORD` 读取；留空时随机生成并只在首次运行时打印一次。默认账号名：`admin`、`reviewer`、`inspector`。
+
+### 3.4 连通性验证
+
+```bash
+set -a; source infra/.env; set +a
+conda run -n yolomaster python -c '
+import os, pymysql, redis
+from minio import Minio
+c = pymysql.connect(host=os.getenv("MYSQL_HOST"), port=int(os.getenv("MYSQL_PORT")),
+                    user=os.getenv("MYSQL_USER"), password=os.getenv("MYSQL_PASSWORD"),
+                    database=os.getenv("MYSQL_DATABASE"), connect_timeout=5)
+print("MySQL:", c.get_server_info()); c.close()
+r = redis.Redis(host=os.getenv("REDIS_HOST"), port=int(os.getenv("REDIS_PORT")),
+                password=os.getenv("REDIS_PASSWORD"), socket_connect_timeout=5, decode_responses=True)
+print("Redis:", r.ping())
+m = Minio(os.getenv("MINIO_ENDPOINT"), access_key=os.getenv("MINIO_ROOT_USER"),
+          secret_key=os.getenv("MINIO_ROOT_PASSWORD"), secure=False)
+print("MinIO:", [b.name for b in m.list_buckets()])
+'
+```
+
+---
+
+## 4. 后端服务：启动与配置
+
+### 4.1 启动
+
+```bash
+scripts/start-backend.sh start     # 启动后端 API (8081) 与 Redis 队列 Worker
+scripts/start-backend.sh status    # 查看运行状态与 PID
+scripts/start-backend.sh stop      # 停止 API 与 Worker
+```
+
+日志分别位于 `logs/backend-api.log`、`logs/backend-worker.log`；PID 位于 `infra/backend-api.pid`、`infra/backend-worker.pid`。也可分开运行：`python -m backend.app` 与 `python -m backend.worker`。
+
+### 4.2 后端配置项（根目录 `.env`）
+
+| 变量 | 默认 | 说明 |
+|---|---:|---|
+| `BACKEND_HOST` / `BACKEND_PORT` | `127.0.0.1` / `8081` | 后端监听地址，供前端代理访问 |
+| `APP_SECRET_KEY` | 空则临时随机 | HMAC 会话令牌签名密钥；**生产必须设置随机强密钥**，重启后不失效 |
+| `AUTH_TOKEN_TTL_SECONDS` | `86400` | 令牌有效期（秒）；重置密码会递增 `token_version` 撤销旧登录态 |
+| `MAX_UPLOAD_MB` | `200` | 单文件上传上限（图片/视频/`.pt`/PDF） |
+| `MAX_VIDEO_SECONDS` | `600` | 视频时长上限；超限标记解析失败并保留原因 |
+| `EVIDENCE_VIDEO_SECONDS` | `10` | 缺陷触发前后证据视频半窗长度（秒） |
+| `API_TIMEOUT_SECONDS` / `PROBE_TIMEOUT_SECONDS` | `5` / `1` | 前端代理超时与健康探测 TCP 超时 |
+
+认证方式：登录成功后后端通过 `Set-Cookie: rdi_auth_token=<HMAC 令牌>` 下发 HttpOnly Cookie；前端代理透传 Cookie，浏览器访问 8080 即可完成鉴权。除 `/api/login`、`/api/health` 外全部接口需登录，`/api/users`、`/api/audit`、`/api/settings` 仅管理员可访问。
+
+### 4.3 健康检查
+
+```bash
+curl -sS -c /tmp/rdi.cookie -X POST http://127.0.0.1:8081/api/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<INIT_ADMIN_PASSWORD>"}'
+curl -sS -b /tmp/rdi.cookie http://127.0.0.1:8081/api/health
+```
+
+`/api/health` 实时探测 MySQL、Redis、MinIO、FFmpeg、GPU/CUDA、CPU/内存，并展示 Redis 队列长度、Worker 心跳、启用模型版本与 VLM 降级状态。
+
+---
+
+## 5. 算法服务：启动与配置
+
+算法接口位于 `backend/pipeline.py` 的 `_yolo_predictor()` 与 `_vlm_judge()`，完整请求/响应格式、格式转换与替换清单见 **`report/算法接口说明.md`**。
+
+### 5.1 YOLO 粗筛部署
+
+1. 训练并导出 Ultralytics 兼容 `.pt` 权重（如 `best.pt`），确保权重 `names` 中的类别名与系统 `categories` 表中的 `code` 或 `name` 一致（默认：裂缝 `crack`、坑槽 `pothole`、车辙 `rutting`、沉陷 `subsidence`、井盖破损 `manhole`、标线缺失 `marking`）。
+2. 在页面「缺陷类别与模型」登记模型版本（或直接调用接口）：
+   - `POST /api/models`：`{"name":"RoadDefect-YOLO","version":"v2.3.1","file":"road_defect_v231.pt"}`
+   - `POST /api/models/<id>/upload`：`multipart/form-data`，字段名 `file`，上传 `.pt` 权重到 MinIO `models/<id>/<file>`。
+   - `POST /api/models/<id>/activate`：启用该版本（同时只有一个启用版本，并广播热重载）。
+3. Worker 首次执行任务时自动从 MinIO 下载权重缓存到 `YOLO_WEIGHTS_DIR`，由 `ultralytics.YOLO` 加载；未上传权重时任务启动会被拒绝并提示「YOLO 权重文件未上传」。
+
+| 环境变量 | 默认 | 说明 |
+|---|---:|---|
+| `YOLO_WEIGHTS_DIR` | `storage/models` | 本地权重缓存目录 |
+| `YOLO_DEVICE` | `auto` | `auto` / `cpu` / `cuda` / `0`；低显存可强制 `cpu` |
+| `YOLO_IMGSZ` | `640` | 推理输入尺寸；显存不足可降为 `320`/`416` |
+| `YOLO_INFER_BATCH_SIZE` | `1` | 批量大小；约 2GB 显存保持 `1` |
+| `YOLO_COARSE_THRESHOLD` | `0.35` | 默认粗筛阈值；实际以任务 `yolo_threshold` 为准 |
+| `YOLO_UNAVAILABLE_FAIL` | `true` | 权重加载失败时任务标记 `failed`；设 `false` 降级为空候选 |
+
+### 5.2 VLM 精细判断部署（OpenAI 兼容接口）
+
+后端**默认按 OpenAI Chat Completions 协议调用 VLM**，代码位于 `backend/pipeline.py:_vlm_judge()`：
+
+- 请求：`POST {VLM_API_BASE_URL}/chat/completions`，`Authorization: Bearer <VLM_API_KEY>`，`model=<VLM_MODEL>`。
+- `VLM_API_BASE_URL` **只需填到 `/v1` 一级**，后端自动拼接 `/chat/completions`；模型必须支持图像输入（多模态 `image_url`）。
+- 图片转换：OpenCV BGR 帧按任务 `mode` 裁剪候选区（`yolo_crop_vlm`）或取全帧（`yolo_full_vlm`/`temporal_vlm`）→ JPEG(q=85) → Base64 → `data:image/jpeg;base64,...`。
+- 提示词：系统提示词拼装 `vlm_prompt`（可在页面「缺陷类别与模型」编辑）、类别字典、严重度枚举与任务开启 RAG 时检索到的最多 12 条规范规则。
+- 期望输出：响应 `choices[0].message.content` 中的 JSON 对象，字段 `defect_type`（类别编码）、`severity`（`critical/major/minor` 或中文严重/较重/轻微）、`basis`（判定依据）、`confidence`（0~1）。
+- 降级：未配置、超时、HTTP 错误、JSON 非法或队列长度超过 `VLM_QUEUE_DELAY_THRESHOLD` 时返回 `None`，保留 YOLO 粗筛结果并标记「未精细判断」（`degraded=True`）。
+
+配置示例（选其一，示例不含真实密钥）：
+
+| 部署方式 | `VLM_API_BASE_URL` | `VLM_MODEL` | `VLM_API_KEY` |
+|---|---|---|---|
+| OpenAI 官方 | `https://api.openai.com/v1` | `gpt-4o` / `gpt-4.1-mini` | 控制台 API Key |
+| 云端兼容服务 | 服务商 `/v1` 基地址 | 服务商模型名 | 服务商 API Key |
+| 本地 vLLM（视觉模型） | `http://127.0.0.1:8000/v1` | 加载的模型 ID | 任意非空占位串 |
+| 本地 Ollama | `http://127.0.0.1:11434/v1` | `qwen2.5vl:7b` 等视觉模型 | `ollama` |
+
+```text
+VLM_API_BASE_URL=http://127.0.0.1:8000/v1
+VLM_API_KEY=replace-with-your-key
+VLM_MODEL=Qwen/Qwen2.5-VL-7B-Instruct
+VLM_TIMEOUT_SECONDS=20
+VLM_QUEUE_DELAY_THRESHOLD=15
+```
+
+自检端点兼容性：
+
+```bash
+curl -sS "$VLM_API_BASE_URL/chat/completions" \
+  -H "Authorization: Bearer $VLM_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"model\":\"$VLM_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"回复 OK\"}],\"max_tokens\":16}"
+```
+
+> 本机 GTX 1050 Ti 显存约 2GB，不建议本机加载大参数 VLM；推荐云端端点或独立高显存节点部署 vLLM/Ollama。
+
+### 5.3 替换为非 Ultralytics / 私有协议算法
+
+对外 REST/SSE 与前端契约保持不变，只需调整后端适配层：
+
+- 独立 YOLO 服务：改 `pipeline._yolo_predictor()`、`routes/tasks.py:_weight_ready()`、`routes/system.py:health()`、`routes/models.py:upload()/activate()`，让适配器返回约定的 `Pred.boxes` / `Pred.names` 结构。
+- 非 OpenAI 兼容 VLM：改 `pipeline._vlm_judge()` 的请求构造与响应解析，统一返回 `{"defect_type","severity","basis","confidence"}` 或 `None`。
+
+逐行调整点、格式转换总表与部署场景清单见 `report/算法接口说明.md`。
+
+---
+
+## 6. 前端：启动与配置
+
+### 6.1 配置开关（根目录 `.env`）
+
+| 变量 | 默认 | 说明 |
+|---|---:|---|
+| `BACKEND_API_BASE_URL` | 空 | **核心开关**：空=演示模式；`http://127.0.0.1:8081`=转发全部 `/api/*` 到真实后端 |
+| `FLASK_HOST` / `FLASK_PORT` | `0.0.0.0` / `8080` | 前端监听地址与端口 |
+| `FLASK_DEBUG` | `false` | 开发调试开关 |
+| `API_TIMEOUT_SECONDS` | `5` | 前端请求超时；SSE 长连接后端代理放宽 |
+| `PROBE_TIMEOUT_SECONDS` | `1` | 演示态基础服务探测超时 |
+
+前端 `app.py` 的 `proxy_real_backend()` 在配置 `BACKEND_API_BASE_URL` 后先于演示路由拦截全部 `/api/*`，透传 HTTP 方法、查询参数、multipart 文件、`Cookie` / `Set-Cookie` 与 SSE 流；使用独立 `requests.Session(trust_env=False)` 避免环境 `HTTP_PROXY` 干扰本机回环通信。
+
+### 6.2 启动
+
+```bash
+conda activate yolomaster
+python app.py
+```
+
+浏览器访问 `http://127.0.0.1:8080`（或 `http://localhost:8080`），使用 `admin` / `INIT_ADMIN_PASSWORD` 登录。若本机 8080 被旧进程占用，可用 `FLASK_PORT=8090 python app.py` 临时启动。
+
+静态资源（Bootstrap 5.3.3、Bootstrap Icons 1.11.3）已本地化在 `static/vendor/`，运行时无需 CDN 或前端构建步骤；升级依赖时修改 `package.json` 后执行 `npm install && npm run sync-vendor`。
+
+---
+
+## 7. 一键启动（推荐）
+
+`scripts/start-all.sh` 串联全部环节：检查 Conda 环境与依赖 → 准备 `infra/.env` 与 `.env`（自动写入 `BACKEND_API_BASE_URL` 与随机会话密钥）→ 启动并检查 MySQL/Redis/MediaMTX/MinIO → 初始化 15 张业务表与账号 → 启动后端 API 与 Worker → 启动前端并逐个做就绪探测。
+
+```bash
+cd /home/yf/mnt/data/graduate/graduate_project
+conda activate yolomaster
+
+scripts/start-all.sh start       # 一键启动全链路（默认前端 8080、后端 8081）
+scripts/start-all.sh status      # 查看各服务与进程状态
+scripts/start-all.sh restart     # 重启应用服务
+scripts/start-all.sh stop        # 停止前端/后端/Worker，保留数据库与中间件
+scripts/start-all.sh stop --infra# 同时停止 MySQL/Redis/MediaMTX/MinIO（保留数据卷）
+```
+
+常用覆盖方式：`FLASK_PORT=8090 scripts/start-all.sh start`（前端端口冲突时）、`PYTHON=/path/to/python scripts/start-all.sh start`（非 Conda 环境）。日志统一在 `logs/`（`infra-start.log`、`backend-api.log`、`backend-worker.log`、`frontend.log`），PID 在 `infra/*.pid`。
+
+首次启动前可在根目录 `.env` 中填写 `INIT_ADMIN_PASSWORD`、`VLM_API_BASE_URL`、`VLM_API_KEY`、`VLM_MODEL`；算法接入见第 5 章与 `report/算法接口说明.md`。
+
+<details>
+<summary>手动分步启动（等价命令）</summary>
+
+```bash
+# 1. 首次部署：准备环境变量（已存在则跳过，勿覆盖已填写的密钥）
+cp infra/.env.example infra/.env && chmod 600 infra/.env
+cp .env.example .env && chmod 600 .env
+# 编辑 .env：设置 BACKEND_API_BASE_URL=http://127.0.0.1:8081、APP_SECRET_KEY、
+#           INIT_ADMIN_PASSWORD 及 VLM_API_BASE_URL/VLM_API_KEY/VLM_MODEL
+
+# 2. 启动数据库与中间件（MySQL / Redis / MediaMTX / MinIO）
+infra/start-infra.sh
+
+# 3. 初始化 15 张业务表与基础账号（仅首次或表结构变更后）
+python scripts/init-db.py
+
+# 4. 启动真实后端 API 与 Worker
+scripts/start-backend.sh start
+
+# 5. 启动前端（8080）
+python app.py
+```
+
+</details>
+
+---
+
+## 8. 验证命令
+
+```bash
+# 后端真实链路（MySQL + Redis + MinIO + 鉴权 + 上传解析 + 推理管线 + 复核 + RAG + 报告 + SSE）
+python tests/backend_smoke_test.py
+
+# 前端演示态（清空 BACKEND_API_BASE_URL 时；16 页面 / 25 静态资源 / 23 API / 4 SSE）
+python tests/smoke_test.py
+
+# 前端 JS 语法检查
+npm run check:js
+```
+
+---
+
+## 9. 常见问题排查
+
+| 现象 | 排查方向 |
+|---|---|
+| 前端仍显示「演示模式」、`meta.source="demo"` | 根目录 `.env` 中 `BACKEND_API_BASE_URL` 未设置或为空；修改后需重启 `python app.py` |
+| 登录报「用户名或密码错误」 | 使用 `INIT_ADMIN_PASSWORD` 或 `scripts/init-db.py` 首次打印的密码；可通过 `PUT /api/users/<id>/password` 重置 |
+| 任务启动报「YOLO 权重文件未上传」 | 未调用 `POST /api/models/<id>/upload` 上传 `.pt`，或 MinIO `models/<id>/` 对象不存在 |
+| 缺陷全部标记「未精细判断」 | `VLM_API_BASE_URL`/`VLM_API_KEY` 为空、模型不支持 `image_url`、调用超时或队列长度超过 `VLM_QUEUE_DELAY_THRESHOLD` |
+| 预测类别全部落到同一类 | 权重 `names` 与 `categories.code/name` 不一致，需调整类别字典或 `backend/pipeline.py:_map_class()` |
+| PDF 报告生成失败 | 系统缺少 `libreoffice`；可安装 LibreOffice 或改用 Excel/JSON 导出 |
+| 8080 端口被占用 | 停止旧前端进程，或 `FLASK_PORT=8090 python app.py` |
+| 显存不足 | 降低 `YOLO_IMGSZ`、`YOLO_INFER_BATCH_SIZE`，设 `YOLO_DEVICE=cpu`；VLM 改用云端/独立节点 |
+
+---
+
+## 10. 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [新需求文档](./report/新需求文档.md) | 业务目标、角色、功能需求与验收标准 |
+| [前端架构说明](./report/前端架构说明.md) | 前端文件结构、页面与代码分布、组件约定、给下一个 AI 的提示 |
+| [后端架构说明](./report/后端架构说明.md) | 后端文件结构、ORM 模型、Redis/MinIO 约定、代码分布与排错提示 |
+| [算法接口说明](./report/算法接口说明.md) | YOLO / VLM 部署接口、OpenAI 兼容协议、格式转换与需要调整的接口清单 |
+| [技术文档](./report/技术文档.md) | 系统技术栈、总体架构、API/SSE 契约、已落地业务链路 |
+| [前端说明文档](./report/前端说明文档.md) | UI 规范、组件与交互设计 |
+| [本机环境说明](./report/本机环境说明.md) | 本机实测硬件、端口、软件包与环境变量模板 |
+| [数据库环境配置](./report/数据库环境配置.md) | MySQL / Redis / MinIO 连接参数、备份与恢复 |
+| [环境依赖文档](./report/环境依赖文档.md) | 历史依赖清单与环境基线（仅作参考） |

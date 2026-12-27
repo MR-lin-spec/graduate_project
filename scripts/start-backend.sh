@@ -4,7 +4,14 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-PY="${PYTHON:-conda run -n yolomaster python}"
+if [[ -n "${PYTHON:-}" ]]; then
+  PY="$PYTHON"
+elif command -v conda >/dev/null 2>&1; then
+  PY="$(conda run -n yolomaster python -c 'import sys; print(sys.executable)')"
+else
+  PY="python3"
+fi
+read -r -a PY_CMD <<< "$PY"
 mkdir -p logs infra
 API_PID_FILE=infra/backend-api.pid
 WORKER_PID_FILE=infra/backend-worker.pid
@@ -21,7 +28,7 @@ start_one() {
     echo "$name 已在运行 (PID $(cat "$pid_file"))"
     return
   fi
-  nohup $PY "$@" >"$log_file" 2>&1 &
+  nohup "${PY_CMD[@]}" "$@" >"$log_file" 2>&1 &
   echo $! >"$pid_file"
   echo "$name 已启动 (PID $(cat "$pid_file")，日志 $log_file)"
 }
@@ -29,7 +36,14 @@ start_one() {
 stop_one() {
   local name="$1" pid_file="$2"
   if alive "$pid_file"; then
-    kill "$(cat "$pid_file")"
+    local pid
+    pid="$(cat "$pid_file")"
+    kill "$pid" 2>/dev/null || true
+    for _ in {1..10}; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.3
+    done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
     rm -f "$pid_file"
     echo "$name 已停止"
   else
