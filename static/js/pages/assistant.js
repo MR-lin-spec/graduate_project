@@ -10,7 +10,7 @@
 
   function renderSessions() {
     historyBox.innerHTML = sessions.map((s) => `
-      <div class="chat-history-item ${s.id === activeSession ? 'active' : ''}" data-id="${esc(s.id)}">
+      <div class="chat-history-item ${s.id === activeSession ? 'active' : ''}" data-id="${esc(s.id)}" title="右键可单选或全选删除">
         <div class="chat-history-title"><i class="bi bi-chat-square-text me-1 text-muted-3"></i>${esc(s.title)}</div>
         <div class="chat-history-time">${UI.relTime(s.updated_at)}</div>
       </div>`).join('');
@@ -144,6 +144,24 @@
   historyBox.addEventListener('click', (e) => {
     const item = e.target.closest('[data-id]');
     if (item) loadMessages(item.dataset.id);
+  });
+  historyBox.addEventListener('contextmenu', (e) => {
+    UI.deleteContextMenu(e, {
+      entity: '会话记录', rows: sessions,
+      getId: (el) => el.dataset.id,
+      getLabel: (el) => (sessions.find((s) => s.id === el.dataset.id) || {}).title || el.dataset.id,
+      deleteIds: async (ids) => {
+        const res = await API.request('/api/chat/sessions', { method: 'DELETE', body: { ids } });
+        if (!res) return false;
+        sessions = sessions.filter((s) => !ids.includes(s.id));
+        if (ids.includes(activeSession)) {
+          activeSession = null;
+          if (sessions.length) await loadMessages(sessions[0].id);
+          else { msgBox.innerHTML = ''; appendMessage('assistant', '暂无会话，点击「新的巡检咨询」开始对话。'); }
+        } else renderSessions();
+        return true;
+      },
+    });
   });
 
   API.get('/api/chat/sessions', { silent: true }).then((res) => {

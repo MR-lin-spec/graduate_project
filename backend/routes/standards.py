@@ -11,7 +11,7 @@ from backend.config import config
 from backend.db import get_session, session_scope
 from backend.orm import Rule, Standard
 from backend.routes._helpers import err, json_body, ok, safe_filename
-from backend.security import actor_name, audit, check_action_permission
+from backend.security import actor_name, audit, check_action_permission, current_user
 from backend.serializers import iso_now, list_response, payload, serialize
 
 bp = Blueprint("standards", __name__, url_prefix="/api")
@@ -63,6 +63,37 @@ def delete_standard(item_id: int):
         audit(db, actor_name(), "删除规范", item.name, "文档与规则已删除")
         db.delete(item)
         return ok(meta={"source": "mysql"})
+
+
+@bp.delete("/standards/rules/<int:item_id>")
+def delete_rule(item_id: int):
+    if not check_action_permission(current_user(), "删除规范"):
+        return err("当前角色无权删除规则", 403)
+    with session_scope() as db:
+        item = db.get(Rule, item_id)
+        if not item:
+            return err("规则不存在", 404)
+        audit(db, actor_name(), "删除规则", item.code or f"#{item_id}", item.title)
+        db.delete(item)
+        return ok(meta={"source": "mysql"})
+
+
+@bp.post("/standards/rules/batch")
+def batch_rules():
+    if not check_action_permission(current_user(), "删除规范"):
+        return err("当前角色无权删除规则", 403)
+    try:
+        ids = [int(x) for x in json_body().get("ids", [])]
+    except (TypeError, ValueError):
+        return err("ids 格式非法")
+    if not ids:
+        return err("请选择规则")
+    with session_scope() as db:
+        rows = db.scalars(select(Rule).where(Rule.id.in_(ids))).all()
+        for r in rows:
+            db.delete(r)
+        audit(db, actor_name(), "批量删除规则", f"{len(rows)} 条规则", f"IDS={','.join(map(str, ids[:20]))}")
+        return ok(deleted=len(rows), meta={"source": "mysql"})
 
 
 @bp.post("/standards/<int:item_id>/bind")

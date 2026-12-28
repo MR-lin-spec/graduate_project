@@ -117,7 +117,7 @@ def _rule(r: Rule) -> dict:
 
 def _evaluation(e: Evaluation) -> dict:
     return {
-        "model_id": e.model_id, "version": e.version, "dataset": e.dataset,
+        "id": e.id, "model_id": e.model_id, "version": e.version, "dataset": e.dataset,
         "precision": e.precision, "recall": e.recall, "map50": e.map50,
         "vlm_agreement": e.vlm_agreement, "latency_ms": e.latency_ms, "fps": e.fps,
         "size_mb": e.size_mb, "params": e.params, "gpu_mem_mb": e.gpu_mem_mb,

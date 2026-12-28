@@ -35,7 +35,8 @@
     if (!res) return;
     rules = res.items || []; state.total = res.total || 0;
     ruleBody.innerHTML = rules.length ? rules.map((r) => `
-      <tr><td class="mono small">${esc(r.code)}</td><td class="fw-semibold">${esc(r.title)}</td>
+      <tr data-id="${r.id}" title="右键可单选或全选删除">
+        <td class="mono small">${esc(r.code)}</td><td class="fw-semibold">${esc(r.title)}</td>
         <td class="small text-muted-2">${esc(r.content)}</td><td class="small">${esc(r.severity_basis)}</td>
         <td>${UI.badge(r.status === 'enabled' ? 'enabled' : 'pending')}</td></tr>`).join('')
       : UI.emptyRow(5, '暂无规则', '规范解析完成后自动生成结构化规则');
@@ -87,6 +88,30 @@
     }
   });
 
+  ruleBody.addEventListener('contextmenu', (e) => {
+    UI.deleteContextMenu(e, {
+      entity: '评定规则', rows: rules,
+      getId: (el) => Number(el.dataset.id),
+      getLabel: (el) => `#${el.dataset.id}`,
+      deleteIds: async (ids) => {
+        const res = await API.post('/api/standards/rules/batch', { ids });
+        if (res) loadRules();
+        return !!res;
+      },
+    });
+  });
+  docsBody.addEventListener('contextmenu', (e) => {
+    UI.deleteContextMenu(e, {
+      entity: '规范文档', rows: docs,
+      getId: (el) => Number(el.dataset.id),
+      getLabel: (el) => `#${el.dataset.id}`,
+      deleteIds: async (ids) => {
+        const results = await Promise.all(ids.map((id) => API.del(`/api/standards/${id}`).catch(() => null)));
+        if (results.some(Boolean)) loadDocs();
+        return results.some(Boolean);
+      },
+    });
+  });
   document.getElementById('standardUpload').addEventListener('click', () => UI.openModal({
     title: '上传评定规范 PDF', icon: 'bi bi-upload', size: 'md', submitText: '上传并解析',
     body: `<form id="stdForm"><label class="form-label">PDF 文件<span class="req">*</span></label>

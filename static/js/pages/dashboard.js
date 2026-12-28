@@ -4,6 +4,7 @@
   const esc = (s) => UI.esc(s);
   let currentRange = 'today';
   let timer = null;
+  let recentDefects = [];
 
   function setStat(id, value, unit, foot) {
     const el = document.getElementById(id);
@@ -44,8 +45,9 @@
 
       const tbody = document.getElementById('dashboardRecentBody');
       const items = data.recent_defects || [];
+      recentDefects = items;
       tbody.innerHTML = items.length ? items.map((d) => `
-        <tr>
+        <tr data-id="${d.id}" title="右键可单选或全选删除">
           <td class="mono small">#${d.id}</td>
           <td class="fw-semibold">${esc(d.category_name)}</td>
           <td>${UI.badge(d.severity)}</td>
@@ -63,6 +65,18 @@
       btn.classList.add('active');
       currentRange = btn.dataset.range;
       load();
+    });
+  });
+  document.getElementById('dashboardRecentBody').addEventListener('contextmenu', (e) => {
+    UI.deleteContextMenu(e, {
+      entity: '缺陷记录', rows: recentDefects,
+      getId: (el) => Number(el.dataset.id),
+      getLabel: (el) => `#${el.dataset.id}`,
+      deleteIds: async (ids) => {
+        const res = await API.post('/api/defects/batch', { ids, action: 'delete' });
+        if (res) load();
+        return !!res;
+      },
     });
   });
   document.getElementById('dashboardRefreshBtn').addEventListener('click', load);

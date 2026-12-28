@@ -295,6 +295,26 @@ def reload_settings():
         return ok(entry=entry, meta={"source": "mysql"})
 
 
+@bp.delete("/settings/reload-history")
+def delete_reload_history():
+    """按时间键删除单条或全部热重载历史，避免记录无限累积。"""
+    body = json_body()
+    ids = {str(x) for x in (body.get("ids") or [])}
+    delete_all = bool(body.get("all"))
+    with session_scope() as db:
+        history = json.loads(_setting(db, HISTORY_KEY, "[]"))
+        before = len(history)
+        if delete_all:
+            history = []
+        elif ids:
+            history = [h for h in history if str(h.get("time")) not in ids]
+        _save_setting(db, HISTORY_KEY, json.dumps(history[:20], ensure_ascii=False))
+        removed = before - len(history)
+        if removed:
+            audit(db, actor_name(), "删除热重载历史", "热重载记录", f"删除 {removed} 条")
+        return ok(deleted=removed, meta={"source": "mysql"})
+
+
 @bp.get("/samples")
 def list_samples():
     return payload([serialize(x) for x in get_session().scalars(select(FeedbackSample)).all()])

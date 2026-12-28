@@ -10,7 +10,7 @@ from backend.assistant import stream_events
 from backend.db import get_session, session_scope
 from backend.orm import ChatMessage, ChatSession
 from backend.routes._helpers import err, json_body, ok, sse_data, sse_response
-from backend.security import current_user
+from backend.security import actor_name, audit, current_user
 from backend.serializers import iso_now, payload, serialize
 
 bp = Blueprint("assistant", __name__, url_prefix="/api")
@@ -40,6 +40,39 @@ def create_session():
         db.add(item)
         db.flush()
         return ok(item=serialize(item), meta={"source": "mysql"}), 201
+
+
+def _delete_sessions(db, session_ids, user):
+    rows = [s for s in db.scalars(select(ChatSession).where(ChatSession.id.in_(session_ids))).all()
+            if (not s.user_id or s.user_id == user.id) or user.role == "admin"]
+    for s in rows:
+        db.execute(delete(ChatMessage).where(ChatMessage.session_id == s.id))
+        db.delete(s)
+    return len(rows)
+
+
+@bp.delete("/chat/sessions")
+def batch_delete_sessions():
+    try:
+        ids = [str(x) for x in json_body().get("ids", [])]
+    except (TypeError, ValueError):
+        return err("ids 格式非法")
+    if not ids:
+        return err("请选择会话记录")
+    with session_scope() as db:
+        removed = _delete_sessions(db, ids, current_user())
+        audit(db, actor_name(), "删除会话", f"{removed} 条会话", f"IDS={','.join(ids[:10])}")
+        return ok(deleted=removed, meta={"source": "mysql"})
+
+
+@bp.delete("/chat/sessions/<session_id>")
+def delete_session(session_id: str):
+    with session_scope() as db:
+        removed = _delete_sessions(db, [session_id], current_user())
+        if not removed:
+            return err("会话不存在或无权删除", 404)
+        audit(db, actor_name(), "删除会话", session_id, "会话及其消息已删除")
+        return ok(meta={"source": "mysql"})
 
 
 @bp.get("/chat/sessions/<session_id>/messages")

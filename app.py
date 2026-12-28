@@ -954,6 +954,30 @@ def api_standards_delete(item_id):
     return jsonify({"ok": True, "meta": {"source": "demo"}})
 
 
+@app.delete("/api/standards/rules/<int:item_id>")
+def api_rules_delete(item_id):
+    with DEMO["lock"]:
+        before = len(DEMO["rules"])
+        DEMO["rules"] = [x for x in DEMO["rules"] if x["id"] != item_id]
+        if len(DEMO["rules"]) == before:
+            return jsonify({"message": "规则不存在"}), 404
+        audit(DEMO, _actor(), "删除规则", f"#{item_id}", "删除单条规则")
+    return jsonify({"ok": True, "meta": {"source": "demo"}})
+
+
+@app.post("/api/standards/rules/batch")
+def api_rules_batch_delete():
+    try:
+        ids = [int(x) for x in _json_body().get("ids", [])]
+    except (TypeError, ValueError):
+        return jsonify({"message": "ids 格式非法"}), 400
+    with DEMO["lock"]:
+        before = len(DEMO["rules"])
+        DEMO["rules"] = [x for x in DEMO["rules"] if x["id"] not in ids]
+        audit(DEMO, _actor(), "批量删除规则", f"{before - len(DEMO['rules'])} 条规则", f"IDS={ids[:20]}")
+    return jsonify({"ok": True, "deleted": before - len(DEMO["rules"]), "meta": {"source": "demo"}})
+
+
 @app.post("/api/standards/<int:item_id>/bind")
 def api_standards_bind(item_id):
     body = _json_body()
@@ -994,6 +1018,30 @@ def api_reports_create():
         audit(DEMO, _actor(), "导出报告", name,
               f"格式={fmt} · 缺陷{item['defect_count']}条 · 模型={item['model_version']}")
         return jsonify({"item": item, "notice": "演示模式仅登记导出任务与审计日志", "meta": {"source": "demo"}}), 201
+
+
+@app.delete("/api/reports/<int:item_id>")
+def api_reports_delete(item_id):
+    with DEMO["lock"]:
+        before = len(DEMO["reports"])
+        DEMO["reports"] = [x for x in DEMO["reports"] if x["id"] != item_id]
+        if len(DEMO["reports"]) == before:
+            return jsonify({"message": "报告记录不存在"}), 404
+        audit(DEMO, _actor(), "删除报告", f"#{item_id}", "删除报告记录")
+    return jsonify({"ok": True, "meta": {"source": "demo"}})
+
+
+@app.post("/api/reports/batch")
+def api_reports_batch_delete():
+    try:
+        ids = [int(x) for x in _json_body().get("ids", [])]
+    except (TypeError, ValueError):
+        return jsonify({"message": "ids 格式非法"}), 400
+    with DEMO["lock"]:
+        before = len(DEMO["reports"])
+        DEMO["reports"] = [x for x in DEMO["reports"] if x["id"] not in ids]
+        audit(DEMO, _actor(), "批量删除报告", f"{before - len(DEMO['reports'])} 条报告", f"IDS={ids[:20]}")
+    return jsonify({"ok": True, "deleted": before - len(DEMO["reports"]), "meta": {"source": "demo"}})
 
 
 @app.get("/api/reports/export")
@@ -1046,6 +1094,30 @@ def api_evaluation_run():
         DEMO["evaluation"].insert(0, row)
         audit(DEMO, _actor(), "生成评估", f"{model['name']} {model['version']}", f"数据集={dataset}")
         return jsonify({"item": row, "meta": {"source": "demo"}}), 201
+
+
+@app.delete("/api/evaluation/<int:item_id>")
+def api_evaluation_delete(item_id):
+    with DEMO["lock"]:
+        before = len(DEMO["evaluation"])
+        DEMO["evaluation"] = [x for x in DEMO["evaluation"] if x["model_id"] != item_id and x.get("id") != item_id]
+        if len(DEMO["evaluation"]) == before:
+            return jsonify({"message": "评估记录不存在"}), 404
+        audit(DEMO, _actor(), "删除评估", f"#{item_id}", "删除评估记录")
+    return jsonify({"ok": True, "meta": {"source": "demo"}})
+
+
+@app.post("/api/evaluation/batch")
+def api_evaluation_batch_delete():
+    try:
+        ids = [int(x) for x in _json_body().get("ids", [])]
+    except (TypeError, ValueError):
+        return jsonify({"message": "ids 格式非法"}), 400
+    with DEMO["lock"]:
+        before = len(DEMO["evaluation"])
+        DEMO["evaluation"] = [x for x in DEMO["evaluation"] if x["model_id"] not in ids and x.get("id") not in ids]
+        audit(DEMO, _actor(), "批量删除评估", f"{before - len(DEMO['evaluation'])} 条记录", f"IDS={ids[:20]}")
+    return jsonify({"ok": True, "deleted": before - len(DEMO["evaluation"]), "meta": {"source": "demo"}})
 
 
 # ---------------------------------------------------------------------------
@@ -1151,6 +1223,23 @@ def api_settings_reload():
         return jsonify({"ok": True, "entry": entry, "meta": {"source": "demo"}})
 
 
+@app.delete("/api/settings/reload-history")
+def api_settings_reload_history_delete():
+    body = _json_body()
+    ids = {str(x) for x in (body.get("ids") or [])}
+    delete_all = bool(body.get("all"))
+    with DEMO["lock"]:
+        before = len(DEMO["reload_history"])
+        if delete_all:
+            DEMO["reload_history"] = []
+        elif ids:
+            DEMO["reload_history"] = [h for h in DEMO["reload_history"] if str(h.get("time")) not in ids]
+        removed = before - len(DEMO["reload_history"])
+        if removed:
+            audit(DEMO, _actor(), "删除热重载历史", "热重载记录", f"删除 {removed} 条")
+    return jsonify({"ok": True, "deleted": removed, "meta": {"source": "demo"}})
+
+
 # ---------------------------------------------------------------------------
 # 巡检助手会话
 # ---------------------------------------------------------------------------
@@ -1170,6 +1259,33 @@ def api_chat_session_create():
         DEMO["chat_sessions"].insert(0, item)
         DEMO["chat_messages"][item["id"]] = []
         return jsonify({"item": item, "meta": {"source": "demo"}}), 201
+
+
+@app.delete("/api/chat/sessions")
+def api_chat_sessions_batch_delete():
+    try:
+        ids = [str(x) for x in _json_body().get("ids", [])]
+    except (TypeError, ValueError):
+        return jsonify({"message": "ids 格式非法"}), 400
+    with DEMO["lock"]:
+        before = len(DEMO["chat_sessions"])
+        DEMO["chat_sessions"] = [s for s in DEMO["chat_sessions"] if s["id"] not in ids]
+        for sid in ids:
+            DEMO["chat_messages"].pop(sid, None)
+        audit(DEMO, _actor(), "删除会话", f"{before - len(DEMO['chat_sessions'])} 条会话", f"IDS={ids[:10]}")
+    return jsonify({"ok": True, "deleted": before - len(DEMO["chat_sessions"]), "meta": {"source": "demo"}})
+
+
+@app.delete("/api/chat/sessions/<session_id>")
+def api_chat_session_delete(session_id):
+    with DEMO["lock"]:
+        before = len(DEMO["chat_sessions"])
+        DEMO["chat_sessions"] = [s for s in DEMO["chat_sessions"] if s["id"] != session_id]
+        DEMO["chat_messages"].pop(session_id, None)
+        if len(DEMO["chat_sessions"]) == before:
+            return jsonify({"message": "会话不存在"}), 404
+        audit(DEMO, _actor(), "删除会话", session_id, "会话及其消息已删除")
+    return jsonify({"ok": True, "meta": {"source": "demo"}})
 
 
 @app.get("/api/chat/sessions/<session_id>/messages")

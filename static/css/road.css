@@ -76,9 +76,17 @@
 .preview-grid.layout-1 { grid-template-columns: 1fr; }
 .preview-card {
   background: #081524; border: 1px solid rgba(66, 145, 246, .28); border-radius: 8px; overflow: hidden;
-  aspect-ratio: 16 / 9; position: relative;
+  display: flex; flex-direction: column; position: relative;
 }
-.preview-stage { position: relative; width: 100%; height: 100%; }
+.preview-card.focused { border-color: #38BDF8; box-shadow: 0 0 0 1px rgba(56, 189, 248, .35); }
+.preview-view-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 9px;
+  background: #0D223A; border-bottom: 1px solid rgba(66, 145, 246, .22); color: #A8C6E8; font-size: 11px;
+  cursor: pointer; flex: 0 0 auto;
+}
+.preview-view-bar label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.preview-view-bar .preview-dark-select { max-width: 190px; }
+.preview-stage { position: relative; width: 100%; flex: 1 1 auto; aspect-ratio: 16 / 9; min-height: 0; }
 .preview-canvas {
   width: 100%; height: 100%; position: relative; overflow: hidden;
   background: radial-gradient(circle at 50% 45%, rgba(36, 116, 245, .09), transparent 65%), #071320;

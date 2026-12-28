@@ -34,7 +34,7 @@
       </div></div>`).join('');
 
     tbody.innerHTML = rows.length ? rows.map((r) => `
-      <tr>
+      <tr data-id="${r.id != null ? r.id : r.model_id}" title="右键可单选或全选删除">
         <td class="fw-semibold mono">${esc(r.version)}</td>
         <td class="small text-muted-2">${esc(r.dataset)}</td>
         <td class="tabular">${Number(r.precision).toFixed(3)}</td>
@@ -68,6 +68,18 @@
       return !!res;
     },
   }));
+  tbody.addEventListener('contextmenu', (e) => {
+    UI.deleteContextMenu(e, {
+      entity: '评估记录', rows: rows,
+      getId: (el) => Number(el.dataset.id),
+      getLabel: (el) => `#${el.dataset.id}`,
+      deleteIds: async (ids) => {
+        const res = await API.post('/api/evaluation/batch', { ids });
+        if (res) load();
+        return !!res;
+      },
+    });
+  });
   document.getElementById('evalRefresh').addEventListener('click', load);
   load();
 })();

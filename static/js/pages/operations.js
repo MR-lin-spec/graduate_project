@@ -3,6 +3,7 @@
   'use strict';
   const esc = (s) => UI.esc(s);
   const ICONS = { Redis: 'bi-database', MySQL: 'bi-database-fill', MinIO: 'bi-hdd-stack', FFmpeg: 'bi-film' };
+  let reloadHistory = [];
 
   async function load() {
     const res = await API.get('/api/health', { silent: true });
@@ -47,10 +48,13 @@
 
     const settings = await API.get('/api/settings', { silent: true });
     if (settings) {
-      document.getElementById('opsReloadBody').innerHTML = (settings.reload_history || []).map((h) => `
-        <tr><td class="small text-muted-2 nowrap">${UI.fmtTime(h.time)}</td><td>${esc(h.scope)}</td>
+      reloadHistory = settings.reload_history || [];
+      document.getElementById('opsReloadBody').innerHTML = reloadHistory.length ? reloadHistory.map((h) => `
+        <tr data-time="${esc(h.time)}" title="右键可单选或全选删除">
+          <td class="small text-muted-2 nowrap">${UI.fmtTime(h.time)}</td><td>${esc(h.scope)}</td>
           <td>${UI.badge(h.result === 'success' ? 'success' : 'failed', h.result === 'success' ? '成功' : '失败')}</td>
-          <td class="small text-muted-2">${esc(h.detail)}</td></tr>`).join('');
+          <td class="small text-muted-2">${esc(h.detail)}</td></tr>`).join('')
+        : UI.emptyRow(4, '暂无热重载历史', '配置保存后点击「触发热重载」将在此记录');
     }
   }
 
@@ -60,6 +64,18 @@
     if (!ok) return;
     const res = await API.post('/api/settings/reload', {});
     if (res) { UI.toast('热重载已完成'); load(); }
+  });
+  document.getElementById('opsReloadBody').addEventListener('contextmenu', (e) => {
+    UI.deleteContextMenu(e, {
+      entity: '热重载历史', rows: reloadHistory,
+      getId: (el) => el.dataset.time,
+      getLabel: (el) => UI.fmtTime(el.dataset.time),
+      deleteIds: async (times) => {
+        const res = await API.request('/api/settings/reload-history', { method: 'DELETE', body: { ids: times } });
+        if (res) load();
+        return !!res;
+      },
+    });
   });
   window.addEventListener('app:refresh', load);
   setInterval(load, 10000);

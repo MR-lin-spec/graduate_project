@@ -199,16 +199,120 @@
     return { values };
   }
 
+  function blobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'download';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 10000);
+    return true;
+  }
+
   function exportCsv(filename, columns, rows) {
     const head = columns.map((c) => `"${String(c.label).replace(/"/g, '""')}"`).join(',');
     const lines = rows.map((r) => columns.map((c) => `"${String(r[c.key] == null ? '' : r[c.key]).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob(['\ufeff' + [head].concat(lines).join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    blobDownload(blob, filename);
     toast(`已导出 ${rows.length} 条记录`, 'success');
+  }
+
+  /** 通过 fetch 获取文件并触发真实浏览器下载；仅在成功拿到文件时提示成功 */
+  async function downloadFile(url, fallbackName) {
+    try {
+      const resp = await fetch(url, { credentials: 'same-origin' });
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try { const j = await resp.json(); msg = j.message || msg; } catch (_) {}
+        toast(`下载失败：${msg}`, 'danger');
+        return false;
+      }
+      const blob = await resp.blob();
+      if (!blob || blob.size === 0) { toast('下载失败：文件内容为空', 'danger'); return false; }
+      const cd = resp.headers.get('Content-Disposition') || '';
+      let name = fallbackName || '';
+      const match = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+      if (match) { try { name = decodeURIComponent(match[1]); } catch (_) { name = match[1]; } }
+      blobDownload(blob, name || fallbackName || 'download');
+      return true;
+    } catch (err) {
+      toast(`下载失败：${err.message || '网络异常'}`, 'danger');
+      return false;
+    }
+  }
+
+  let ctxMenuEl = null;
+  function closeContextMenu() {
+    if (ctxMenuEl) { ctxMenuEl.remove(); ctxMenuEl = null; }
+    document.removeEventListener('mousedown', onCtxOutside, true);
+    document.removeEventListener('keydown', onCtxEsc, true);
+    window.removeEventListener('scroll', closeContextMenu, true);
+  }
+  function onCtxOutside(e) { if (ctxMenuEl && !ctxMenuEl.contains(e.target)) closeContextMenu(); }
+  function onCtxEsc(e) { if (e.key === 'Escape') closeContextMenu(); }
+
+  function contextMenu(evt, options) {
+    evt.preventDefault();
+    closeContextMenu();
+    const items = (options && options.items) || [];
+    if (!items.length) return;
+    const menu = document.createElement('div');
+    menu.className = 'app-context-menu';
+    menu.innerHTML = items.map((it, i) => `<button type="button" class="ctx-item ${it.danger ? 'danger' : ''}" data-idx="${i}">
+      <i class="bi ${it.icon || 'bi-trash3'}"></i><span>${esc(it.label)}</span>
+      ${it.hint ? `<small class="text-muted-3 ms-auto">${esc(it.hint)}</small>` : ''}
+    </button>`).join('');
+    document.body.appendChild(menu);
+    const x = Math.min(evt.clientX || 0, Math.max(8, window.innerWidth - menu.offsetWidth - 8));
+    const y = Math.min(evt.clientY || 0, Math.max(8, window.innerHeight - menu.offsetHeight - 8));
+    menu.style.left = Math.max(8, x) + 'px';
+    menu.style.top = Math.max(8, y) + 'px';
+    menu.querySelectorAll('[data-idx]').forEach((btn) => btn.addEventListener('click', () => {
+      const item = items[Number(btn.dataset.idx)];
+      closeContextMenu();
+      if (item && item.onClick) item.onClick();
+    }));
+    setTimeout(() => {
+      document.addEventListener('mousedown', onCtxOutside, true);
+      document.addEventListener('keydown', onCtxEsc, true);
+      window.addEventListener('scroll', closeContextMenu, true);
+    }, 0);
+  }
+
+  /** 右键列表行：单选删除 / 全选删除当前列表 */
+  function deleteContextMenu(evt, opts) {
+    const o = Object.assign({ entity: '记录', rows: [], getId: null, getLabel: null, deleteIds: null, target: null }, opts || {});
+    const target = o.target || evt.target.closest('tr, .chat-history-item');
+    if (!target || !o.getId) return;
+    const id = o.getId(target);
+    if (id == null) return;
+    document.querySelectorAll('.ctx-active').forEach((el) => el.classList.remove('ctx-active'));
+    target.classList.add('ctx-active');
+    const label = o.getLabel ? o.getLabel(target) : `#${id}`;
+    const allIds = (o.rows || []).map(o.getId).filter((x) => x != null);
+    function run(ids, scopeText) {
+      if (!ids || !ids.length) { toast('没有可删除的记录', 'warning'); return; }
+      confirm({
+        title: `删除${o.entity}`,
+        message: `确定删除${scopeText}吗？该操作不可撤销。`,
+        danger: true, confirmText: '删除',
+      }).then((ok) => {
+        if (!ok) return;
+        Promise.resolve(o.deleteIds(ids)).then((res) => {
+          if (res !== false) toast(`已删除 ${ids.length} 条${o.entity}`);
+        });
+      });
+    }
+    contextMenu(evt, {
+      items: [
+        { label: `删除此条 ${label}`, icon: 'bi-trash3', danger: true,
+          onClick: () => run([id], `当前${o.entity}「${label}」`) },
+        { label: `全选删除当前列表（${allIds.length} 条）`, icon: 'bi-check2-square', danger: true,
+          hint: '右键快捷操作', onClick: () => run(allIds, `当前列表全部 ${allIds.length} 条${o.entity}`) },
+      ],
+    });
   }
 
   function withLoading(btn, fn) {
@@ -225,5 +329,6 @@
   global.UI = {
     STATUS, esc, toast, badge, confirm, openModal, fmtTime, relTime,
     tableLoading, emptyRow, pagination, filterBar, exportCsv, withLoading,
+    blobDownload, downloadFile, contextMenu, closeContextMenu, deleteContextMenu,
   };
 })(window);

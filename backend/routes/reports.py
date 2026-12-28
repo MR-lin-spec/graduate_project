@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from flask import Blueprint, Response, request
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
+from backend import storage
 from backend.db import get_session, session_scope
 from backend.orm import Report
 from backend.reports import export_defects_csv, generate
 from backend.routes._helpers import err, json_body, ok
-from backend.security import actor_name, audit
+from backend.security import actor_name, audit, check_action_permission, current_user
 from backend.serializers import iso_now, payload, serialize
 
 bp = Blueprint("reports", __name__, url_prefix="/api")
@@ -60,6 +61,41 @@ def create_report():
         out = serialize(item)
         out["download_url"] = f"/api/media/{result['object_key']}"
         return ok(item=out, notice="报告文件已生成并归档至对象存储", meta={"source": "mysql"}), 201
+
+
+@bp.delete("/reports/<int:item_id>")
+def delete_report(item_id: int):
+    if not check_action_permission(current_user(), "删除报告"):
+        return err("当前角色无权删除报告记录", 403)
+    with session_scope() as db:
+        item = db.get(Report, item_id)
+        if not item:
+            return err("报告记录不存在", 404)
+        if item.object_key:
+            storage.remove(item.object_key)
+        audit(db, actor_name(), "删除报告", item.name, "报告记录与归档文件已删除")
+        db.delete(item)
+        return ok(meta={"source": "mysql"})
+
+
+@bp.post("/reports/batch")
+def batch_reports():
+    if not check_action_permission(current_user(), "删除报告"):
+        return err("当前角色无权删除报告记录", 403)
+    try:
+        ids = [int(x) for x in json_body().get("ids", [])]
+    except (TypeError, ValueError):
+        return err("ids 格式非法")
+    if not ids:
+        return err("请选择报告记录")
+    with session_scope() as db:
+        rows = db.scalars(select(Report).where(Report.id.in_(ids))).all()
+        for r in rows:
+            if r.object_key:
+                storage.remove(r.object_key)
+            db.delete(r)
+        audit(db, actor_name(), "批量删除报告", f"{len(rows)} 条报告", f"IDS={','.join(map(str, ids[:20]))}")
+        return ok(deleted=len(rows), meta={"source": "mysql"})
 
 
 @bp.get("/reports/export")

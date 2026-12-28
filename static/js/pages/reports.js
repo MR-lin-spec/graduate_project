@@ -1,4 +1,4 @@
-/* 巡检报告与导出：按任务/路段/时间生成 PDF/Excel/JSON 报告，导出留痕 */
+/* 巡检报告与导出：按任务/路段/时间生成 PDF/Excel/JSON 报告，真实浏览器下载与右键删除 */
 (function () {
   'use strict';
   const esc = (s) => UI.esc(s);
@@ -10,7 +10,7 @@
     if (!res) return;
     items = res.items || [];
     tbody.innerHTML = items.length ? items.map((r) => `
-      <tr>
+      <tr data-id="${r.id}" title="右键可单选或全选删除">
         <td class="fw-semibold"><i class="bi bi-file-earmark-bar-graph text-primary me-1"></i>${esc(r.name)}</td>
         <td class="small text-muted-2">${esc(r.scope)}</td>
         <td><span class="status-badge info">${esc(r.format)}</span></td>
@@ -24,7 +24,7 @@
 
   function createReport(format) {
     UI.openModal({
-      title: '生成巡检报告', icon: 'bi bi-file-earmark-plus', size: 'md', submitText: '生成并导出',
+      title: '生成巡检报告', icon: 'bi bi-file-earmark-plus', size: 'md', submitText: '生成并下载',
       body: `<form id="reportForm"><div class="row">
         <div class="col-12 mb-3"><label class="form-label">报告名称<span class="req">*</span></label>
           <input class="form-control" name="name" required value="道路缺陷巡检报告 · ${new Date().toISOString().slice(0, 10)}"></div>
@@ -45,11 +45,21 @@
       </div></form>`,
       onSubmit: async (c) => {
         const f = c.querySelector('#reportForm');
+        if (!f.reportValidity()) return false;
         const fd = new FormData(f);
         const payload = { name: fd.get('name'), scope: fd.get('scope'), format: fd.get('format') };
         const res = await API.post('/api/reports', payload);
-        if (res) { UI.toast('巡检报告已生成并登记审计日志'); load(); }
-        return !!res;
+        if (!res) return false;
+        load();
+        const url = res.item && res.item.download_url;
+        if (url) {
+          const ext = String(payload.format).toLowerCase() === 'excel' ? 'xlsx' : String(payload.format).toLowerCase();
+          const ok = await UI.downloadFile(url, `${payload.name}.${ext}`);
+          if (ok) UI.toast('巡检报告已生成并开始下载');
+          return ok;
+        }
+        UI.toast('巡检报告已生成并记录审计日志（演示模式无文件下载）');
+        return true;
       },
     });
   }
@@ -58,23 +68,27 @@
     const fmt = btn.dataset.export;
     if (fmt === 'pdf') { createReport('PDF'); return; }
     if (fmt === 'excel') {
-      const a = document.createElement('a');
-      a.href = '/api/reports/export?format=csv';
-      a.download = '道路缺陷巡检明细.csv';
-      a.click();
-      UI.toast('Excel(CSV) 报告已导出并记录审计日志');
-      setTimeout(load, 400);
+      const ok = await UI.downloadFile('/api/reports/export?format=xlsx', '道路缺陷巡检明细.xlsx');
+      if (ok) UI.toast('Excel 报告已下载并记录审计日志');
+      if (ok) setTimeout(load, 400);
     } else if (fmt === 'json') {
-      const res = await API.get('/api/reports/export?format=json');
-      if (res) {
-        const blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'road-defect-report.json'; a.click();
-        URL.revokeObjectURL(a.href);
-        UI.toast('JSON 报告已导出并记录审计日志');
-        load();
-      }
+      const ok = await UI.downloadFile('/api/reports/export?format=json', '道路缺陷巡检明细.json');
+      if (ok) UI.toast('JSON 报告已下载并记录审计日志');
+      if (ok) setTimeout(load, 400);
     }
   }));
+  tbody.addEventListener('contextmenu', (e) => {
+    UI.deleteContextMenu(e, {
+      entity: '报告记录', rows: items,
+      getId: (el) => Number(el.dataset.id),
+      getLabel: (el) => `#${el.dataset.id}`,
+      deleteIds: async (ids) => {
+        const res = await API.post('/api/reports/batch', { ids });
+        if (res) load();
+        return !!res;
+      },
+    });
+  });
   document.getElementById('reportCreate').addEventListener('click', () => createReport('PDF'));
   document.getElementById('reportRefresh').addEventListener('click', load);
   load();
