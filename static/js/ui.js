@@ -246,12 +246,17 @@
   let ctxMenuEl = null;
   function closeContextMenu() {
     if (ctxMenuEl) { ctxMenuEl.remove(); ctxMenuEl = null; }
+    document.querySelectorAll('.app-context-menu').forEach((el) => el.remove());
     document.removeEventListener('mousedown', onCtxOutside, true);
     document.removeEventListener('keydown', onCtxEsc, true);
     window.removeEventListener('scroll', closeContextMenu, true);
   }
   function onCtxOutside(e) { if (ctxMenuEl && !ctxMenuEl.contains(e.target)) closeContextMenu(); }
   function onCtxEsc(e) { if (e.key === 'Escape') closeContextMenu(); }
+  // 在任何位置重新右键时先关闭已打开的菜单，避免残留
+  document.addEventListener('contextmenu', (e) => {
+    if (ctxMenuEl && !ctxMenuEl.contains(e.target)) closeContextMenu();
+  }, true);
 
   function contextMenu(evt, options) {
     evt.preventDefault();
@@ -265,20 +270,22 @@
       ${it.hint ? `<small class="text-muted-3 ms-auto">${esc(it.hint)}</small>` : ''}
     </button>`).join('');
     document.body.appendChild(menu);
+    ctxMenuEl = menu;
     const x = Math.min(evt.clientX || 0, Math.max(8, window.innerWidth - menu.offsetWidth - 8));
     const y = Math.min(evt.clientY || 0, Math.max(8, window.innerHeight - menu.offsetHeight - 8));
     menu.style.left = Math.max(8, x) + 'px';
     menu.style.top = Math.max(8, y) + 'px';
-    menu.querySelectorAll('[data-idx]').forEach((btn) => btn.addEventListener('click', () => {
+    // 用 mousedown 同步执行动作并立即关闭菜单，避免 click 未触发或菜单残留
+    menu.querySelectorAll('[data-idx]').forEach((btn) => btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       const item = items[Number(btn.dataset.idx)];
       closeContextMenu();
       if (item && item.onClick) item.onClick();
     }));
-    setTimeout(() => {
-      document.addEventListener('mousedown', onCtxOutside, true);
-      document.addEventListener('keydown', onCtxEsc, true);
-      window.addEventListener('scroll', closeContextMenu, true);
-    }, 0);
+    document.addEventListener('mousedown', onCtxOutside, true);
+    document.addEventListener('keydown', onCtxEsc, true);
+    window.addEventListener('scroll', closeContextMenu, true);
   }
 
   /** 右键列表行：单选删除 / 全选删除当前列表 */
@@ -287,21 +294,28 @@
     const target = o.target || evt.target.closest('tr, .chat-history-item');
     if (!target || !o.getId) return;
     const id = o.getId(target);
-    if (id == null) return;
+    if (id == null || (typeof id === 'number' && Number.isNaN(id))) return;
     document.querySelectorAll('.ctx-active').forEach((el) => el.classList.remove('ctx-active'));
     target.classList.add('ctx-active');
     const label = o.getLabel ? o.getLabel(target) : `#${id}`;
-    const allIds = (o.rows || []).map(o.getId).filter((x) => x != null);
+    // 全选必须从同级 DOM 行提取 ID（getId 接收元素而非数据对象）
+    const container = target.parentElement;
+    const rowEls = container ? Array.from(container.children).filter((el) => el.tagName === target.tagName) : [target];
+    const allIds = rowEls.map((el) => o.getId(el)).filter((x) => x != null && !(typeof x === 'number' && Number.isNaN(x)));
     function run(ids, scopeText) {
-      if (!ids || !ids.length) { toast('没有可删除的记录', 'warning'); return; }
+      closeContextMenu();
+      document.querySelectorAll('.ctx-active').forEach((el) => el.classList.remove('ctx-active'));
+      const cleanIds = (ids || []).filter((x) => x != null && !(typeof x === 'number' && Number.isNaN(x)));
+      if (!cleanIds.length) { toast('没有可删除的记录', 'warning'); return; }
       confirm({
         title: `删除${o.entity}`,
         message: `确定删除${scopeText}吗？该操作不可撤销。`,
         danger: true, confirmText: '删除',
       }).then((ok) => {
         if (!ok) return;
-        Promise.resolve(o.deleteIds(ids)).then((res) => {
-          if (res !== false) toast(`已删除 ${ids.length} 条${o.entity}`);
+        Promise.resolve(o.deleteIds(cleanIds)).then((res) => {
+          closeContextMenu();
+          if (res !== false) toast(`已删除 ${cleanIds.length} 条${o.entity}`);
         });
       });
     }
