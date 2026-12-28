@@ -6,7 +6,10 @@ import time
 from flask import Blueprint, request
 from sqlalchemy import delete, select
 
+from backend.algolog import get_logger
 from backend.assistant import stream_events
+
+assistant_log = get_logger("assistant")
 from backend.db import get_session, session_scope
 from backend.orm import ChatMessage, ChatSession
 from backend.routes._helpers import err, json_body, ok, sse_data, sse_response
@@ -96,6 +99,8 @@ def stream_assistant():
     user = current_user()
     session_id = request.args.get("session_id") or ""
 
+    assistant_log.info("SSE 问答请求：user=%s session=%s mode=%s question=%s",
+                       user.username, session_id or "-", mode, question)
     def gen():
         if session_id and question:
             with session_scope() as db:
@@ -111,5 +116,6 @@ def stream_assistant():
         if session_id and answer:
             with session_scope() as db:
                 db.add(ChatMessage(session_id=session_id, role="assistant", content=answer, time=iso_now()))
+            assistant_log.info("SSE 问答落库：user=%s session=%s answer_len=%s", user.username, session_id, len(answer))
 
     return sse_response(gen())

@@ -38,6 +38,7 @@ def create_app() -> Flask:
     app = Flask(__name__)
     app.secret_key = config.secret_key
     app.config["MAX_CONTENT_LENGTH"] = config.max_upload_bytes
+    app.teardown_appcontext(close_app_session)
 
     @app.before_request
     def trace_request():

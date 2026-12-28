@@ -29,12 +29,16 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from sqlalchemy import select
 
 from backend import cache, storage
+from backend.algolog import get_logger
 from backend.config import config
 from backend.db import session_scope
 from backend.orm import Category, Dataset, Defect, ModelVersion, Rule, SystemSetting, Task
 from backend.serializers import iso_now
 
 log = logging.getLogger("rdi.pipeline")
+yolo_log = get_logger("yolo")
+vlm_log = get_logger("vlm")
+task_log = get_logger("task")
 
 STAGES = [
     ("waiting", "等待调度"), ("parsing", "文件解析"), ("extracting", "视频抽帧"),
@@ -210,8 +214,13 @@ def _yolo_predictor(model: ModelVersion):
         Path(config.weights_dir).mkdir(parents=True, exist_ok=True)
         weight_path.write_bytes(storage.get_bytes(object_key))
     if not weight_path.exists():
+        yolo_log.error("权重加载失败：model_id=%s version=%s file=%s path=%s object_key=%s 不存在",
+                       model.id, model.version, filename, weight_path, object_key)
         return None
-    return YOLO(str(weight_path))
+    predictor = YOLO(str(weight_path))
+    yolo_log.info("权重加载成功：model_id=%s version=%s file=%s path=%s imgsz=%s batch=%s",
+                  model.id, model.version, filename, weight_path, config.yolo_imgsz, config.yolo_batch_size)
+    return predictor
 
 
 def _category_map(db) -> dict[str, tuple[str, str]]:
@@ -348,11 +357,16 @@ DEFAULT_VLM_PROMPT = (
 
 
 def _vlm_judge(frame: np.ndarray, bbox: list[float], task: Task,
-               rules: list[Rule], categories: list[Category], prompt: str = "") -> dict | None:
+               rules: list[Rule], categories: list[Category], prompt: str = "",
+               call_site: str = "candidate_crop") -> dict | None:
     """调用 OpenAI 兼容 VLM 端点，输出结构化 JSON；任何异常均返回 None 触发降级。"""
     if not config.vlm_configured or not task.vlm_enabled or task.mode == "yolo_only":
+        vlm_log.info("跳过 VLM：task=%s site=%s configured=%s enabled=%s mode=%s",
+                     task.id, call_site, config.vlm_configured, task.vlm_enabled, task.mode)
         return None
     if cache.queue_length() > config.vlm_queue_delay_threshold:
+        vlm_log.warning("VLM 队列积压跳过：task=%s site=%s queue=%s threshold=%s",
+                        task.id, call_site, cache.queue_length(), config.vlm_queue_delay_threshold)
         return None
     h, w = frame.shape[:2]
     x1, y1, x2, y2 = [int(max(0, min(v, w if i % 2 == 0 else h))) for i, v in enumerate(bbox)]
@@ -390,6 +404,10 @@ def _vlm_judge(frame: np.ndarray, bbox: list[float], task: Task,
         "temperature": 0.1,
         "max_tokens": 512,
     }
+    started = time.time()
+    vlm_log.info("请求开始：task=%s site=%s model=%s mode=%s endpoint=%s image=%sx%s bbox=%s prompt_len=%s rules=%s",
+                 task.id, call_site, config.vlm_model, task.mode, config.vlm_api_base_url,
+                 roi_frame.shape[1], roi_frame.shape[0], [round(v, 1) for v in bbox], len(system), len(rules))
     try:
         resp = requests.post(
             f"{config.vlm_api_base_url}/chat/completions", json=payload,
@@ -400,6 +418,8 @@ def _vlm_judge(frame: np.ndarray, bbox: list[float], task: Task,
         content = resp.json()["choices"][0]["message"]["content"]
         match = re.search(r"\{[\s\S]*\}", content)
         if not match:
+            vlm_log.warning("响应无 JSON：task=%s site=%s elapsed=%sms content=%s",
+                            task.id, call_site, int((time.time() - started) * 1000), content[:200])
             return None
         parsed = json.loads(match.group(0))
         sev = str(parsed.get("severity", "")).lower()
@@ -416,14 +436,20 @@ def _vlm_judge(frame: np.ndarray, bbox: list[float], task: Task,
                     bbox_norm = vals
             except (TypeError, ValueError):
                 bbox_norm = None
-        return {
+        result = {
             "defect_type": str(parsed.get("defect_type", "")).lower(),
             "severity": sev,
             "bbox": bbox_norm,
             "basis": str(parsed.get("basis", "")),
             "confidence": max(0.0, min(1.0, conf)),
         }
+        vlm_log.info("响应成功：task=%s site=%s status=200 elapsed=%sms defect_type=%s severity=%s confidence=%.3f bbox=%s basis=%s",
+                     task.id, call_site, int((time.time() - started) * 1000), result["defect_type"],
+                     result["severity"], result["confidence"], result["bbox"], result["basis"][:160])
+        return result
     except Exception as exc:  # noqa: BLE001 - VLM 异常一律降级，保留 YOLO 结果并记录原因
+        vlm_log.error("调用失败（降级为 YOLO 粗筛）：task=%s site=%s elapsed=%sms %s: %s",
+                      task.id, call_site, int((time.time() - started) * 1000), type(exc).__name__, exc)
         log.warning("VLM 精细判断失败（降级为 YOLO 粗筛）：%s: %s", type(exc).__name__, exc)
         return None
 
@@ -497,13 +523,22 @@ def run_task(task_id: int, on_stage=None) -> dict:
         if extra:
             payload.update(extra)
         cache.publish(cache.task_channel(task_id), payload)
+        task_log.info("阶段进度：task=%s stage=%s/%s key=%s label=%s progress=%s%%",
+                      task_id, stage_idx, len(STAGES) - 1, key, label, progress)
         if on_stage:
             on_stage(stage_idx, progress)
 
+    started = time.time()
     with session_scope() as db:
         task = db.get(Task, task_id)
         if not task:
+            task_log.error("任务不存在：task=%s", task_id)
             return {"ok": False, "message": "任务不存在"}
+        task_log.info("任务开始：task=%s name=%s mode=%s vlm_enabled=%s vlm_configured=%s yolo_threshold=%s vlm_threshold=%s "
+                      "data_ids=%s model_version=%s roi=%s frame_interval=%s rag=%s",
+                      task.id, task.name, task.mode, task.vlm_enabled, config.vlm_configured,
+                      task.yolo_threshold, task.vlm_threshold, task.data_ids, task.model_version,
+                      task.roi, task.frame_interval, task.rag_enabled)
         task.status = "parsing"
         task.stage_index = 1
         task.progress = 5
@@ -526,10 +561,13 @@ def run_task(task_id: int, on_stage=None) -> dict:
             predictor = _yolo_predictor(model)
         except Exception as exc:  # noqa: BLE001
             predictor = None
+            yolo_log.error("推理器初始化异常：task=%s model=%s %s: %s", task.id, model.version, type(exc).__name__, exc)
             if config.yolo_unavailable_fail:
                 task.status, task.error = "failed", f"YOLO 权重加载失败：{exc}"
                 emit(1, 5, {"type": "error", "message": task.error})
                 return {"ok": False, "message": task.error}
+        if predictor is None:
+            yolo_log.warning("YOLO 推理器不可用：task=%s model=%s（粗筛跳过）", task.id, model.version)
         categories = list(db.scalars(select(Category).where(Category.enabled.is_(True))).all())
         cat_map = _category_map(db)
         rules = list(db.scalars(select(Rule).where(Rule.status == "enabled")).all()) if task.rag_enabled else []
@@ -545,13 +583,17 @@ def run_task(task_id: int, on_stage=None) -> dict:
                     continue
                 raw = storage.get_bytes(dataset.object_key)
                 schedule = _frame_schedule(dataset, task)
+                task_log.info("开始处理数据：task=%s dataset=%s name=%s kind=%s frames=%s roi=%s",
+                              task.id, dataset.id, dataset.name, dataset.kind, len(schedule), task.roi)
                 emit(2, 20 + int(10 * d_idx / max(1, len(datasets))))
                 tracks: list[dict] = []
                 for frame_idx, frame_sec in schedule:
                     frame = _load_frame(dataset, raw, frame_idx, frame_sec)
                     if frame is None:
+                        yolo_log.warning("帧加载失败：task=%s dataset=%s frame=%s", task.id, dataset.id, frame_idx)
                         continue
                     if predictor is not None:
+                        y_started = time.time()
                         pred = predictor.predict(
                             frame, conf=task.yolo_threshold, imgsz=config.yolo_imgsz,
                             batch=config.yolo_batch_size, verbose=False,
@@ -566,8 +608,14 @@ def run_task(task_id: int, on_stage=None) -> dict:
                             code, name = _map_class(names.get(cls, str(cls)), cat_map)
                             if _in_roi(xyxy, task.roi, frame.shape[1], frame.shape[0]):
                                 detected.append((xyxy, conf, code, name))
+                        confs = [round(x[1], 3) for x in detected]
+                        yolo_log.info("帧推理完成：task=%s dataset=%s frame=%s time=%s threshold=%s "
+                                      "raw_boxes=%s roi_boxes=%s confs=%s elapsed=%sms",
+                                      task.id, dataset.id, frame_idx, _fmt_time(frame_sec), task.yolo_threshold,
+                                      len(boxes), len(detected), confs[:8], int((time.time() - y_started) * 1000))
                     else:
                         detected = []
+                        yolo_log.info("跳过帧推理（推理器未就绪）：task=%s dataset=%s frame=%s", task.id, dataset.id, frame_idx)
                     emit(3, 40 + int(30 * (frame_idx + 1) / max(1, len(schedule))))
                     # 跨帧轨迹聚合：同类别且 IoU > 0.35 视为同一缺陷轨迹
                     for bbox, conf, code, name in detected:
@@ -587,6 +635,9 @@ def run_task(task_id: int, on_stage=None) -> dict:
                                        "frame": frame, "frame_sec": frame_sec,
                                        "frame_time": _fmt_time(frame_sec),
                                        "frame_idx": frame_idx})
+                task_log.info("轨迹聚合完成：task=%s dataset=%s tracks=%s", task.id, dataset.id, len(tracks))
+                if not tracks:
+                    task_log.info("YOLO 无候选框：task=%s dataset=%s，等待 VLM 兜底审查（如启用）", task.id, dataset.id)
 
                 emit(4, 75)
                 for idx, track in enumerate(tracks):
@@ -600,7 +651,8 @@ def run_task(task_id: int, on_stage=None) -> dict:
                         category_name=track["name"], track_id=track["track_id"],
                         dedup_key=dedup_key,
                     )
-                    vlm_result = _vlm_judge(track["frame"], track["bbox"], task, rules, categories, vlm_prompt)
+                    vlm_result = _vlm_judge(track["frame"], track["bbox"], task, rules, categories, vlm_prompt,
+                                            call_site="candidate_crop")
                     if vlm_result is None:
                         degraded_any = True
                     # 重试/重复消费时跳过已持久化缺陷，避免唯一索引冲突导致整个任务失败
@@ -623,6 +675,11 @@ def run_task(task_id: int, on_stage=None) -> dict:
                             )
                         except Exception as exc:  # noqa: BLE001 - 证据视频失败保留可追溯日志，不阻断缺陷落库
                             defect.evidence["video_clip_error"] = str(exc)[:300]
+                    task_log.info("缺陷落库：task=%s defect=%s dataset=%s category=%s severity=%s "
+                                  "yolo_conf=%.3f vlm_conf=%.3f vlm_judged=%s degraded=%s bbox=%s track=%s",
+                                  task.id, defect.id, dataset.id, defect.category_code, defect.severity,
+                                  defect.yolo_conf, defect.vlm_conf, defect.vlm_judged, defect.degraded,
+                                  defect.bbox, defect.track_id)
                     created += 1
                     if created % 5 == 0:
                         db.commit()
@@ -639,9 +696,12 @@ def run_task(task_id: int, on_stage=None) -> dict:
                         if roi_frame.size == 0:
                             roi_frame, rx1, ry1, rx2, ry2 = fb_frame, 0, 0, fw, fh
                         dedup_key = f"d{dataset.id}:vlm_full:{f_idx}"
-                        if cache.claim_persist_lock(task_id, dedup_key):
+                        if not cache.claim_persist_lock(task_id, dedup_key):
+                            vlm_log.info("跳过 VLM 兜底（去重锁已存在）：task=%s dataset=%s key=%s",
+                                         task_id, dataset.id, dedup_key)
+                        else:
                             vlm_result = _vlm_judge(roi_frame, [0, 0, roi_frame.shape[1], roi_frame.shape[0]],
-                                                    task, rules, categories, vlm_prompt)
+                                                    task, rules, categories, vlm_prompt, call_site="fallback_roi")
                             if vlm_result is None:
                                 degraded_any = True
                             elif (vlm_result["confidence"] >= task.vlm_threshold
@@ -672,12 +732,17 @@ def run_task(task_id: int, on_stage=None) -> dict:
                                                    "original": f"/api/media/{dataset.object_key}"}
                                 if dataset.object_key:
                                     defect.evidence["frame"] = f"/api/media/{dataset.object_key}"
+                                task_log.info("缺陷落库（VLM 兜底）：task=%s defect=%s dataset=%s category=%s severity=%s "
+                                              "yolo_conf=%.3f vlm_conf=%.3f vlm_judged=%s degraded=%s bbox=%s track=%s",
+                                              task.id, defect.id, dataset.id, defect.category_code, defect.severity,
+                                              defect.yolo_conf, defect.vlm_conf, defect.vlm_judged, defect.degraded,
+                                              defect.bbox, defect.track_id)
                                 created += 1
                                 db.commit()
                                 log.info("VLM 兜底命中：任务 #%s 数据 #%s 类别 %s 置信度 %.2f bbox=%s",
                                          task_id, dataset.id, defect.category_code, vlm_result["confidence"], bbox)
                             elif vlm_result is not None and vlm_result.get("defect_type") == "none":
-                                log.info("VLM 兜底判断无缺陷：任务 #%s 数据 #%s", task_id, dataset.id)
+                                vlm_log.info("兜底判定无缺陷：task=%s dataset=%s", task_id, dataset.id)
                 emit(5, 88)
         except Exception as exc:  # noqa: BLE001 - 单任务异常明确记录并保留已落库缺陷
             task.status = "failed"
@@ -685,6 +750,8 @@ def run_task(task_id: int, on_stage=None) -> dict:
             task.defect_count = created
             task.updated_at = iso_now()
             db.commit()
+            task_log.error("任务异常结束：task=%s elapsed=%sms defect_count=%s error=%s",
+                           task_id, int((time.time() - started) * 1000), created, task.error)
             emit(6, 100, {"type": "error", "message": task.error})
             return {"ok": False, "message": task.error}
 
@@ -694,5 +761,7 @@ def run_task(task_id: int, on_stage=None) -> dict:
         task.defect_count = created
         task.degraded = degraded_any
         task.updated_at = iso_now()
+        task_log.info("任务完成：task=%s status=done elapsed=%sms defect_count=%s degraded=%s",
+                      task_id, int((time.time() - started) * 1000), created, degraded_any)
         emit(6, 100, {"type": "done", "defect_count": created, "degraded": degraded_any})
         return {"ok": True, "task_id": task_id, "defect_count": created, "degraded": degraded_any}

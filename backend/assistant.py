@@ -6,7 +6,10 @@ from collections import Counter
 
 from sqlalchemy import select
 
+from backend.algolog import get_logger
 from backend.db import session_scope
+
+assistant_log = get_logger("assistant")
 from backend.orm import Dataset, Defect, ModelVersion, Rule, Standard, Task
 from backend.security import in_data_scope
 
@@ -52,7 +55,11 @@ def _draft(question: str, user) -> dict | None:
 
 def stream_events(question: str, mode: str, user):
     """产出 SSE 事件字典序列（thinking / step / task_draft / delta / done）。"""
+    started = time.time()
+    actor = getattr(user, "username", "-")
+    assistant_log.info("问答开始：user=%s mode=%s question=%s", actor, mode, question)
     if not question:
+        assistant_log.warning("问答空白输入：user=%s mode=%s", actor, mode)
         yield {"type": "done", "content": "请输入巡检问题后再发送。"}
         return
     if mode == "draft":
@@ -64,8 +71,11 @@ def stream_events(question: str, mode: str, user):
         draft = _draft(question, user)
         if not draft:
             answer = "当前没有可用的已解析检测数据或启用模型，请先上传数据并启用 YOLO 模型。"
+            assistant_log.warning("草稿生成失败（无可用数据或模型）：user=%s", actor)
             yield {"type": "done", "content": answer}
             return
+        assistant_log.info("任务草稿生成：user=%s data=%s model=%s mode=%s rag=%s",
+                           actor, draft["data_name"], draft["model_version"], draft["mode"], draft["rag_enabled"])
         yield {"type": "task_draft", "draft": draft}
         answer = (
             f"已根据「{question}」生成检测任务草稿：数据匹配到【{draft['data_name']}】（{draft['road_name']}），"
@@ -94,6 +104,8 @@ def stream_events(question: str, mode: str, user):
                 f"我是道路巡检助手，已收到「{question}」。当前可见 {s['datasets']} 项检测数据、"
                 f"{s['tasks']} 个任务、{s['defects']} 条缺陷；可切换到「创建任务草稿」生成待确认任务。"
             )
+    assistant_log.info("问答完成：user=%s mode=%s elapsed=%sms answer_len=%s answer=%s",
+                       actor, mode, int((time.time() - started) * 1000), len(answer), answer[:300])
     for start in range(0, len(answer), 12):
         yield {"type": "delta", "content": answer[start:start + 12]}
     yield {"type": "done", "content": answer}
