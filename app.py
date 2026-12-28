@@ -900,14 +900,26 @@ def api_preview():
     with DEMO["lock"]:
         dataset = next((d for d in DEMO["datasets"] if str(d["id"]) == str(data_id)), DEMO["datasets"][0])
         items = [d for d in DEMO["defects"]
-                 if (not data_id or str(d["data_id"]) == str(data_id))
+                 if d["data_id"] == dataset["id"]
                  and (not task_id or str(d["task_id"]) == str(task_id))]
-        if not items:
-            items = [d for d in DEMO["defects"] if d["data_id"] == dataset["id"]][:4] or DEMO["defects"][:4]
+        tasks = sorted(DEMO["tasks"], key=lambda t: t["id"], reverse=True)
+        task = next((t for t in tasks if str(t["id"]) == str(task_id)), None) if task_id else None
+        roi, roi_source = [[0.05, 0.1], [0.95, 0.9]], "default"
+        if task is not None:
+            roi, roi_source = (task["roi"] or [[0, 0], [1, 1]]), "task"
+        elif items:
+            owner = next((t for t in tasks if t["id"] == items[0]["task_id"]), None)
+            if owner:
+                roi, roi_source = (owner["roi"] or [[0, 0], [1, 1]]), "task"
+        if roi_source != "task":
+            owner = next((t for t in tasks if dataset["id"] in (t["data_ids"] or [])), None)
+            if owner:
+                roi, roi_source = (owner["roi"] or [[0, 0], [1, 1]]), "task"
         return jsonify({
             "dataset": dataset, "defects": items[:12],
+            "task_id": task["id"] if task else (items[0]["task_id"] if items else None),
+            "roi": roi, "roi_source": roi_source,
             "video_duration": dataset["duration"] or 96,
-            "roi": next((t["roi"] for t in DEMO["tasks"] if str(t["id"]) == str(task_id)), [[0.05, 0.1], [0.95, 0.9]]),
             "meta": {"source": "demo", "updated_at": _now()},
         })
 

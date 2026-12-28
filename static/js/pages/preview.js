@@ -73,6 +73,7 @@
     document.getElementById('previewDefectCount').textContent = `${defects.length} 条`;
     document.getElementById('previewMeta').innerHTML = `
       <div>画面：${focusedView} · 类别：${esc(v.category || '--')}</div>
+      <div>ROI 来源：${v.roi_source === 'task' ? '巡检任务设定' : '默认区域'}${v.task_id ? `（任务 #${v.task_id}）` : ''}</div>
       <div>文件：${esc(d.name || '--')}</div>
       <div>道路：${esc(d.road_name || '--')}</div>
       <div>桩号：${esc(d.stake || '--')} · ${esc(d.lane || '--')}</div>
@@ -158,6 +159,8 @@
     v.dataset = res.dataset || {};
     v.defects = res.defects || [];
     v.roi = res.roi || [];
+    v.roi_source = res.roi_source || 'default';
+    v.task_id = res.task_id || null;
     v.selectedDefectId = null;
     populateCategories(idx);
     renderView(idx);

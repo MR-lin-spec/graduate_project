@@ -10,6 +10,7 @@ from werkzeug.exceptions import HTTPException
 
 from backend import storage
 from backend.config import config
+from backend.db import close_app_session
 from backend.routes import (
     assistant, auth, datasets, defects, evaluation, models, reports,
     standards, system, tasks, users,

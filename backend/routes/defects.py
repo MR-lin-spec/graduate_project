@@ -133,17 +133,32 @@ def preview():
     db = get_session()
     datasets = [d for d in db.scalars(select(Dataset)).all() if in_data_scope(user, d.road_name, d.name)]
     dataset = next((d for d in datasets if str(d.id) == str(data_id)), datasets[0] if datasets else None)
+    tasks = list(db.scalars(select(Task).order_by(Task.id.desc())).all())
     defects = [d for d in db.scalars(select(Defect)).all() if in_data_scope(user, d.road_name, d.task_name)]
+    # 严格按当前图片过滤，换图后绝不混入其他图片的缺陷框
     items = [x for x in defects
-             if (not data_id or str(x.data_id) == str(data_id))
+             if dataset and x.data_id == dataset.id
              and (not task_id or str(x.task_id) == str(task_id))]
-    if not items and dataset:
-        items = [d for d in defects if d.data_id == dataset.id][:4] or defects[:4]
-    task = next((t for t in db.scalars(select(Task)).all() if str(t.id) == str(task_id)), None)
+    items.sort(key=lambda x: x.id, reverse=True)
+
+    # ROI 与巡检任务同步：显式 task_id > 产出该图缺陷的任务 > 最近包含该图的任务 > 默认
+    task = next((t for t in tasks if str(t.id) == str(task_id)), None) if task_id else None
+    roi, roi_source = [[0.05, 0.1], [0.95, 0.9]], "default"
+    if task is not None:
+        roi, roi_source = (task.roi or [[0, 0], [1, 1]]), "task"
+    elif items:
+        owner = next((t for t in tasks if t.id == items[0].task_id), None)
+        if owner:
+            roi, roi_source = (owner.roi or [[0, 0], [1, 1]]), "task"
+    if roi_source != "task" and dataset:
+        owner = next((t for t in tasks if dataset.id in (t.data_ids or [])), None)
+        if owner:
+            roi, roi_source = (owner.roi or [[0, 0], [1, 1]]), "task"
     return ok(
         dataset=serialize(dataset) if dataset else {},
+        task_id=task.id if task else (items[0].task_id if items else None),
+        roi=roi, roi_source=roi_source,
         defects=[serialize(x) for x in items[:12]],
         video_duration=(dataset.duration or 96) if dataset else 0,
-        roi=task.roi if task and task.roi else [[0.05, 0.1], [0.95, 0.9]],
         meta={"source": "mysql", "updated_at": iso_now()},
     )

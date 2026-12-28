@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -30,8 +31,10 @@ from sqlalchemy import select
 from backend import cache, storage
 from backend.config import config
 from backend.db import session_scope
-from backend.orm import Category, Dataset, Defect, ModelVersion, Rule, Task
+from backend.orm import Category, Dataset, Defect, ModelVersion, Rule, SystemSetting, Task
 from backend.serializers import iso_now
+
+log = logging.getLogger("rdi.pipeline")
 
 STAGES = [
     ("waiting", "等待调度"), ("parsing", "文件解析"), ("extracting", "视频抽帧"),
@@ -338,8 +341,14 @@ def _clip_video(video_bytes: bytes, ext: str, trigger_sec: float, task_id: int, 
         return f"/api/media/{key}"
 
 
+DEFAULT_VLM_PROMPT = (
+    "你是道路工程巡检专家。请仔细观察道路巡检画面，仅对确实存在的路面缺陷给出判定；"
+    "若画面中没有可认定的道路缺陷，输出 defect_type 为 none、confidence 为 0。"
+)
+
+
 def _vlm_judge(frame: np.ndarray, bbox: list[float], task: Task,
-               rules: list[Rule], categories: list[Category]) -> dict | None:
+               rules: list[Rule], categories: list[Category], prompt: str = "") -> dict | None:
     """调用 OpenAI 兼容 VLM 端点，输出结构化 JSON；任何异常均返回 None 触发降级。"""
     if not config.vlm_configured or not task.vlm_enabled or task.mode == "yolo_only":
         return None
@@ -357,13 +366,16 @@ def _vlm_judge(frame: np.ndarray, bbox: list[float], task: Task,
     if not ok:
         return None
     image_b64 = base64.b64encode(buf.tobytes()).decode("ascii")
-    prompt = task.prompt_template or "依据评定规范判断道路缺陷类别、严重度并给出判定依据，输出 JSON。"
+    prompt = (prompt or getattr(task, "prompt_template", "") or DEFAULT_VLM_PROMPT).strip()
     rule_text = "\n".join(f"[{r.code}] {r.title}：{r.content}" for r in rules[:12])
     cat_text = "、".join(f"{c.code}({c.name})" for c in categories)
     system = (
-        f"{prompt}\n可选缺陷类别：{cat_text}\n"
+        f"{prompt}\n可选缺陷类别：{cat_text}（无缺陷填 none）\n"
         f"严重度枚举：critical(严重)/major(较重)/minor(轻微)\n"
-        f"输出严格 JSON：{{\"defect_type\": \"类别编码\", \"severity\": \"严重度\", \"basis\": \"判定依据\", \"confidence\": 0.0~1.0}}\n"
+        f"输出严格 JSON：{{\"defect_type\": \"类别编码或none\", \"severity\": \"严重度\", "
+        f"\"bbox\": [x1,y1,x2,y2], \"basis\": \"判定依据\", \"confidence\": 0.0~1.0}}\n"
+        f"bbox 为缺陷在提交图像中的归一化坐标（0~1，左/上/右/下），必须紧贴缺陷可见边界，"
+        f"严禁框选整张图片；仅依据画面可见证据判断，不要臆测。\n"
         f"相关评定规范：\n{rule_text or '（无）'}"
     )
     payload = {
@@ -395,13 +407,24 @@ def _vlm_judge(frame: np.ndarray, bbox: list[float], task: Task,
             alias = {"严重": "critical", "较重": "major", "轻微": "minor"}
             sev = alias.get(str(parsed.get("severity", "")), "minor")
         conf = float(parsed.get("confidence", 0))
+        bbox_norm = None
+        raw_bbox = parsed.get("bbox")
+        if isinstance(raw_bbox, (list, tuple)) and len(raw_bbox) == 4:
+            try:
+                vals = [max(0.0, min(1.0, float(v))) for v in raw_bbox]
+                if vals[2] > vals[0] and vals[3] > vals[1] and (vals[2] - vals[0]) < 0.95 and (vals[3] - vals[1]) < 0.95:
+                    bbox_norm = vals
+            except (TypeError, ValueError):
+                bbox_norm = None
         return {
             "defect_type": str(parsed.get("defect_type", "")).lower(),
             "severity": sev,
+            "bbox": bbox_norm,
             "basis": str(parsed.get("basis", "")),
             "confidence": max(0.0, min(1.0, conf)),
         }
-    except Exception:  # noqa: BLE001 - VLM 异常一律降级，保留 YOLO 结果
+    except Exception as exc:  # noqa: BLE001 - VLM 异常一律降级，保留 YOLO 结果并记录原因
+        log.warning("VLM 精细判断失败（降级为 YOLO 粗筛）：%s: %s", type(exc).__name__, exc)
         return None
 
 
@@ -510,6 +533,8 @@ def run_task(task_id: int, on_stage=None) -> dict:
         categories = list(db.scalars(select(Category).where(Category.enabled.is_(True))).all())
         cat_map = _category_map(db)
         rules = list(db.scalars(select(Rule).where(Rule.status == "enabled")).all()) if task.rag_enabled else []
+        prompt_row = db.get(SystemSetting, "vlm_prompt")
+        vlm_prompt = prompt_row.value if prompt_row else ""
 
         created = 0
         degraded_any = False
@@ -575,7 +600,7 @@ def run_task(task_id: int, on_stage=None) -> dict:
                         category_name=track["name"], track_id=track["track_id"],
                         dedup_key=dedup_key,
                     )
-                    vlm_result = _vlm_judge(track["frame"], track["bbox"], task, rules, categories)
+                    vlm_result = _vlm_judge(track["frame"], track["bbox"], task, rules, categories, vlm_prompt)
                     if vlm_result is None:
                         degraded_any = True
                     # 重试/重复消费时跳过已持久化缺陷，避免唯一索引冲突导致整个任务失败
@@ -601,6 +626,58 @@ def run_task(task_id: int, on_stage=None) -> dict:
                     created += 1
                     if created % 5 == 0:
                         db.commit()
+                # YOLO 未产生候选框时，启用 VLM 的任务在 ROI 内执行兜底审查，弥补小模型漏检
+                if not tracks and task.vlm_enabled and task.mode != "yolo_only" and config.vlm_configured and schedule:
+                    f_idx, f_sec = schedule[0]
+                    fb_frame = _load_frame(dataset, raw, f_idx, f_sec)
+                    if fb_frame is not None:
+                        fh, fw = fb_frame.shape[:2]
+                        roi = task.roi if task.roi and len(task.roi) == 2 else [[0, 0], [1, 1]]
+                        rx1, ry1 = int(max(0, min(1, roi[0][0])) * fw), int(max(0, min(1, roi[0][1])) * fh)
+                        rx2, ry2 = int(max(0, min(1, roi[1][0])) * fw), int(max(0, min(1, roi[1][1])) * fh)
+                        roi_frame = fb_frame[ry1:ry2, rx1:rx2]
+                        if roi_frame.size == 0:
+                            roi_frame, rx1, ry1, rx2, ry2 = fb_frame, 0, 0, fw, fh
+                        dedup_key = f"d{dataset.id}:vlm_full:{f_idx}"
+                        if cache.claim_persist_lock(task_id, dedup_key):
+                            vlm_result = _vlm_judge(roi_frame, [0, 0, roi_frame.shape[1], roi_frame.shape[0]],
+                                                    task, rules, categories, vlm_prompt)
+                            if vlm_result is None:
+                                degraded_any = True
+                            elif (vlm_result["confidence"] >= task.vlm_threshold
+                                  and vlm_result["defect_type"] in {c.code for c in categories}
+                                  and vlm_result.get("bbox")):
+                                bx1, by1, bx2, by2 = vlm_result["bbox"]
+                                bbox = [
+                                    round(rx1 + bx1 * (rx2 - rx1), 1),
+                                    round(ry1 + by1 * (ry2 - ry1), 1),
+                                    round(rx1 + bx2 * (rx2 - rx1), 1),
+                                    round(ry1 + by2 * (ry2 - ry1), 1),
+                                ]
+                                candidate = Candidate(
+                                    dataset=dataset, frame=fb_frame, frame_idx=f_idx,
+                                    frame_time=_fmt_time(f_sec), bbox=bbox,
+                                    yolo_conf=0.0, category_code=vlm_result["defect_type"],
+                                    category_name=vlm_result["defect_type"],
+                                    track_id=f"V-{dataset.id}-001", dedup_key=dedup_key,
+                                )
+                                defect = _format_defect(candidate, predictor, vlm_result, categories, task, rules)
+                                defect.bbox = [round(v, 1) for v in bbox]
+                                defect.reasoning = f"YOLO 粗筛未命中候选框；VLM 在 ROI 内精细判断命中：{defect.reasoning}"
+                                db.add(defect)
+                                db.flush()
+                                evidence = _evidence_images(fb_frame, bbox, defect.category_code,
+                                                            defect.category_name, defect.severity, task.id, defect.id)
+                                defect.evidence = {**(defect.evidence or {}), **evidence,
+                                                   "original": f"/api/media/{dataset.object_key}"}
+                                if dataset.object_key:
+                                    defect.evidence["frame"] = f"/api/media/{dataset.object_key}"
+                                created += 1
+                                db.commit()
+                                log.info("VLM 兜底命中：任务 #%s 数据 #%s 类别 %s 置信度 %.2f bbox=%s",
+                                         task_id, dataset.id, defect.category_code, vlm_result["confidence"], bbox)
+                            elif vlm_result is not None and vlm_result.get("defect_type") == "none":
+                                log.info("VLM 兜底判断无缺陷：任务 #%s 数据 #%s", task_id, dataset.id)
                 emit(5, 88)
         except Exception as exc:  # noqa: BLE001 - 单任务异常明确记录并保留已落库缺陷
             task.status = "failed"

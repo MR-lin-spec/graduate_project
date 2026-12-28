@@ -47,9 +47,29 @@
   st.filters = UI.filterBar('taskFilter', () => { st.page = 1; st.refresh(); }).values;
 
   let datasets = [], models = [], categories = [];
+  let roiDrag = null, roiPickerEl = null, roiSyncFn = null;
+  document.addEventListener('mousemove', (e) => {
+    if (!roiDrag || !roiPickerEl) return;
+    const rect = roiPickerEl.getBoundingClientRect();
+    const cur = [Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+                 Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))];
+    const s = roiDrag.start;
+    roiDrag.roi = [[Math.min(s[0], cur[0]), Math.min(s[1], cur[1])],
+                   [Math.max(s[0], cur[0]), Math.max(s[1], cur[1])]];
+    if (roiSyncFn) roiSyncFn(roiDrag.roi);
+  });
+  document.addEventListener('mouseup', () => {
+    if (!roiDrag) return;
+    let roi = roiDrag.roi;
+    roiDrag = null;
+    if (roi[1][0] - roi[0][0] < 0.02 || roi[1][1] - roi[0][1] < 0.02) roi = [];
+    if (roiSyncFn) roiSyncFn(roi);
+  });
   function form(item, copyMode) {
     const isEdit = !!item && !copyMode;
     const checked = (arr, val) => (arr || []).map(String).includes(String(val)) ? 'checked' : '';
+    let currentRoi = (isEdit || copyMode) && item.roi && item.roi.length === 2
+      ? item.roi.map((pt) => pt.map((v) => Number(v) || 0)) : [];
     const body = `<form id="taskForm"><div class="row">
       <div class="col-12 mb-3"><label class="form-label">任务名称<span class="req">*</span></label>
         <input class="form-control" name="name" required value="${esc(isEdit ? item.name : copyMode ? item.name + ' 副本' : '')}"></div>
@@ -77,8 +97,25 @@
         <input class="form-control" type="number" step="1" name="frame_interval" value="${isEdit || copyMode ? item.frame_interval : 10}"></div>
       <div class="col-md-4 mb-3"><label class="form-label">时序窗口（秒）</label>
         <input class="form-control" type="number" step="1" name="temporal_window" value="${isEdit || copyMode ? item.temporal_window : 5}"></div>
-      <div class="col-md-4 mb-3"><label class="form-label">ROI 区域</label>
-        <input class="form-control" name="roi_text" value="${esc(isEdit && item.roi && item.roi.length ? '[0.05,0.1]-[0.95,0.9]' : '')}" placeholder="可留空全画面"></div>
+      <div class="col-12 mb-3">
+        <label class="form-label d-flex align-items-center gap-2 flex-wrap">ROI 检测区域
+          <span class="small text-muted-2 fw-normal">在下方预览图上按住鼠标拖拽框选；留空表示全画面</span>
+          <button type="button" class="btn btn-light-border btn-sm ms-auto" id="roiFullBtn">全画面</button>
+          <button type="button" class="btn btn-light-border btn-sm" id="roiClearBtn">清除框选</button>
+        </label>
+        <div class="roi-picker" id="roiPicker">
+          <div class="roi-picker-box" id="roiPickerBox" style="display:none"><span>ROI</span></div>
+          <div class="roi-picker-hint" id="roiPickerHint">选择检测数据后显示预览图，可直接拖拽框选区域</div>
+        </div>
+        <div class="row g-2 align-items-center mt-1">
+          <div class="col-auto small text-muted-2">归一化坐标</div>
+          <div class="col-auto"><input class="form-control form-control-sm" type="number" step="0.01" min="0" max="1" id="roiX1" style="width:84px" title="左"></div>
+          <div class="col-auto"><input class="form-control form-control-sm" type="number" step="0.01" min="0" max="1" id="roiY1" style="width:84px" title="上"></div>
+          <div class="col-auto"><input class="form-control form-control-sm" type="number" step="0.01" min="0" max="1" id="roiX2" style="width:84px" title="右"></div>
+          <div class="col-auto"><input class="form-control form-control-sm" type="number" step="0.01" min="0" max="1" id="roiY2" style="width:84px" title="下"></div>
+          <div class="col small text-muted-2" id="roiSummary"></div>
+        </div>
+      </div>
       <div class="col-md-4 mb-3"><label class="form-label">分析方式</label>
         <div class="form-check"><input class="form-check-input" type="checkbox" name="vlm_enabled" ${isEdit || copyMode ? (item.vlm_enabled ? 'checked' : '') : 'checked'}>
           <label class="form-check-label small">启用 VLM 精细判断（关闭则仅 YOLO 粗筛）</label></div></div>
@@ -94,27 +131,84 @@
     UI.openModal({
       title: isEdit ? '编辑巡检任务' : (copyMode ? '复制巡检任务' : '新建巡检任务'), icon: 'bi bi-list-check', size: 'xl',
       body,
+      onShown: () => setupRoiPicker(),
       onSubmit: async (c) => {
         const f = c.querySelector('#taskForm');
         if (!f.reportValidity()) return false;
         const fd = new FormData(f);
         const dataIds = fd.getAll('data_ids').map(Number);
         if (!dataIds.length) { UI.toast('请至少选择一项检测数据', 'warning'); return false; }
-        const roiText = (fd.get('roi_text') || '').trim();
-        const roi = roiText ? [[0.05, 0.1], [0.95, 0.9]] : [];
         const payload = {
           name: fd.get('name'), data_ids: dataIds, model_id: fd.get('model_id'), mode: fd.get('mode'),
           category_ids: fd.getAll('category_ids').map(Number),
           yolo_threshold: Number(fd.get('yolo_threshold')), vlm_threshold: Number(fd.get('vlm_threshold')),
           frame_interval: Number(fd.get('frame_interval')), temporal_window: Number(fd.get('temporal_window')),
           vlm_enabled: fd.get('vlm_enabled') === 'on', low_conf_review: fd.get('low_conf_review') === 'on',
-          rag_enabled: fd.get('rag_enabled') === 'on', evidence_video: fd.get('evidence_video') === 'on', roi,
+          rag_enabled: fd.get('rag_enabled') === 'on', evidence_video: fd.get('evidence_video') === 'on',
+          roi: currentRoi,
         };
         const res = isEdit ? await API.put(`/api/tasks/${item.id}`, payload) : await API.post('/api/tasks', payload);
         if (res) { UI.toast(isEdit ? '任务配置已更新并下发' : '检测任务已创建（等待启动）'); st.refresh(); }
         return !!res;
       },
     });
+
+    function setupRoiPicker() {
+      const picker = document.getElementById('roiPicker');
+      const box = document.getElementById('roiPickerBox');
+      const hint = document.getElementById('roiPickerHint');
+      const inputs = ['roiX1', 'roiY1', 'roiX2', 'roiY2'].map((id) => document.getElementById(id));
+      const summary = document.getElementById('roiSummary');
+      if (!picker) return;
+
+      function syncRoi() {
+        const has = currentRoi && currentRoi.length === 2;
+        if (has) inputs.forEach((el, i) => { el.value = currentRoi[Math.floor(i / 2)][i % 2].toFixed(2); });
+        else inputs.forEach((el) => { el.value = ''; });
+        if (has) {
+          const [x1, y1] = currentRoi[0], [x2, y2] = currentRoi[1];
+          box.style.display = 'block';
+          box.style.left = `${x1 * 100}%`; box.style.top = `${y1 * 100}%`;
+          box.style.width = `${(x2 - x1) * 100}%`; box.style.height = `${(y2 - y1) * 100}%`;
+          summary.textContent = `ROI：${(x1 * 100).toFixed(0)}%, ${(y1 * 100).toFixed(0)}% → ${(x2 * 100).toFixed(0)}%, ${(y2 * 100).toFixed(0)}%`;
+        } else {
+          box.style.display = 'none';
+          summary.textContent = '未框选：使用全画面';
+        }
+      }
+      function updateImage() {
+        const chosen = document.querySelector('#taskForm input[name="data_ids"]:checked');
+        const ds = chosen && datasets.find((d) => String(d.id) === chosen.value);
+        if (ds && ds.object_key) {
+          picker.style.backgroundImage = `url("/api/media/${encodeURI(ds.object_key)}")`;
+          hint.style.display = 'none';
+        } else {
+          picker.style.backgroundImage = '';
+          hint.style.display = '';
+        }
+      }
+      document.querySelectorAll('#taskForm input[name="data_ids"]').forEach((el) => el.addEventListener('change', updateImage));
+      document.getElementById('roiFullBtn').addEventListener('click', () => { currentRoi = [[0, 0], [1, 1]]; syncRoi(); });
+      document.getElementById('roiClearBtn').addEventListener('click', () => { currentRoi = []; syncRoi(); });
+      inputs.forEach((el) => el.addEventListener('change', () => {
+        const vals = inputs.map((x) => Math.max(0, Math.min(1, Number(x.value) || 0)));
+        currentRoi = vals[2] > vals[0] && vals[3] > vals[1] ? [[vals[0], vals[1]], [vals[2], vals[3]]] : [];
+        syncRoi();
+      }));
+      roiPickerEl = picker;
+      roiSyncFn = (roi) => { currentRoi = roi; syncRoi(); };
+      picker.addEventListener('mousedown', (e) => {
+        if (e.target.closest('button, input')) return;
+        e.preventDefault();
+        const rect = picker.getBoundingClientRect();
+        const start = [Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+                       Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))];
+        roiDrag = { start, roi: [start, start] };
+        currentRoi = [start, start];
+        syncRoi();
+      });
+      updateImage(); syncRoi();
+    }
   }
 
   function showProgress(t) {

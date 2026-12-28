@@ -17,7 +17,11 @@ from backend.serializers import iso_now, list_response, payload, serialize
 
 bp = Blueprint("models", __name__, url_prefix="/api")
 PROMPT_KEY = "vlm_prompt"
-DEFAULT_PROMPT = "你是道路工程巡检专家。请依据给定规范，对候选区域输出 JSON：defect_type、severity、basis、confidence。"
+DEFAULT_PROMPT = (
+    "你是道路工程巡检专家。请仔细观察道路巡检画面，仅对确实存在的路面缺陷给出判定；"
+    "若画面中没有可认定的道路缺陷，输出 defect_type 为 none、confidence 为 0。"
+    "需要输出缺陷在提交图像中的归一化紧致边界框 bbox=[x1,y1,x2,y2]（0~1），严禁框选整张图片。"
+)
 
 
 def _get_prompt(db) -> str:
