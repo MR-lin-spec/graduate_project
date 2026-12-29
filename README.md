@@ -202,7 +202,13 @@ curl -sS -b /tmp/rdi.cookie http://127.0.0.1:8080/api/health
 | `logs/infra-start.log` | 基础设施启动记录 |
 
 ```bash
-tail -f logs/task.log logs/yolo.log logs/vlm.log logs/assistant.log
+# 实时跟踪（默认同时跟踪 api-trace + worker + task + yolo + vlm + assistant）
+scripts/start-all.sh logs
+scripts/start-all.sh logs vlm          # 仅跟踪 VLM 精细判断
+scripts/start-all.sh logs yolo         # 仅跟踪 YOLO 粗筛
+scripts/start-all.sh logs assistant    # 仅跟踪巡检助手问答
+scripts/start-all.sh logs algo         # 四域日志（yolo/vlm/task/assistant）
+scripts/start-all.sh logs worker       # worker 主日志 + 四域日志
 grep 'POST /api/login' logs/api-trace.log | tail -10
 ```
 

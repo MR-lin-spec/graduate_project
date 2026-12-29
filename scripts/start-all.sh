@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 一键启动/停止道路缺陷巡检智能分析系统全链路：
 #   infra/.env + .env → MySQL/Redis/MediaMTX/MinIO → 建表初始化 → 后端 API + Worker → 前端代理
-# 用法：scripts/start-all.sh [start|stop|status|restart] [--infra]
+# 用法：scripts/start-all.sh [start|stop|status|restart|logs [web|api|worker|task|yolo|vlm|assistant|algo]] [--infra]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -101,10 +101,15 @@ follow_logs() {
   local target="${1:-}"
   local files
   case "$target" in
-    web)    files=(logs/api-trace.log logs/frontend.log) ;;
-    api)    files=(logs/api-trace.log logs/backend-api.log) ;;
-    worker) files=(logs/backend-worker.log) ;;
-    *)      files=(logs/api-trace.log logs/backend-worker.log) ;;
+    web)       files=(logs/api-trace.log logs/frontend.log) ;;
+    api)       files=(logs/api-trace.log logs/backend-api.log) ;;
+    worker)    files=(logs/backend-worker.log logs/task.log logs/yolo.log logs/vlm.log) ;;
+    task)      files=(logs/task.log) ;;
+    yolo)      files=(logs/yolo.log) ;;
+    vlm)       files=(logs/vlm.log) ;;
+    assistant) files=(logs/assistant.log) ;;
+    algo)      files=(logs/yolo.log logs/vlm.log logs/task.log logs/assistant.log) ;;
+    *)         files=(logs/api-trace.log logs/backend-worker.log logs/task.log logs/yolo.log logs/vlm.log logs/assistant.log) ;;
   esac
   touch "${files[@]}"
   info "实时跟踪：${files[*]}（Ctrl+C 仅退出日志跟踪，服务继续运行；重新查看用 scripts/start-all.sh logs）"
@@ -398,6 +403,7 @@ PY
   info "查看状态     : scripts/start-all.sh status"
   info "停止应用     : scripts/start-all.sh stop（加 --infra 同时停止 MySQL/Redis/MediaMTX/MinIO）"
   info "请求追踪日志 : logs/api-trace.log（[WEB] 前端代理 / [API] 后端处理）"
+  info "算法与业务日志: logs/task.log、logs/yolo.log、logs/vlm.log、logs/assistant.log（按域跟踪）"
   if [[ "$FOLLOW" == "1" ]]; then
     follow_logs
   else
@@ -518,5 +524,5 @@ case "$CMD" in
   start-worker) start_worker ;;
   stop-worker)  stop_worker ;;
   restart-worker) stop_worker; start_worker ;;
-  *)       die "用法：$0 [start|stop|status|restart|logs|cleanup-ports|start-web|stop-web|restart-web|start-api|stop-api|restart-api|start-worker|stop-worker|restart-worker] [--infra] [--force] [--foreground] [--no-follow]" ;;
+  *)       die "用法：$0 [start|stop|status|restart|logs [web|api|worker|task|yolo|vlm|assistant|algo]|cleanup-ports|start-web|stop-web|restart-web|start-api|stop-api|restart-api|start-worker|stop-worker|restart-worker] [--infra] [--force] [--foreground] [--no-follow]" ;;
 esac
