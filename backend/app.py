@@ -18,7 +18,7 @@ from backend.routes import (
 from backend.routes import stream as stream_routes
 from backend.security import resolve_user
 
-PUBLIC_APIS = {"/api/login", "/api/health", "/api/version"}
+PUBLIC_APIS = {"/api/login", "/api/register", "/api/health", "/api/version"}
 ADMIN_PREFIXES = ("/api/users", "/api/audit", "/api/settings")
 TRACE_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "api-trace.log")
 os.makedirs(os.path.dirname(TRACE_LOG), exist_ok=True)

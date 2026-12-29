@@ -344,11 +344,51 @@ def api_session():
 @app.post("/api/login")
 def api_login():
     body = _json_body()
-    session["user"] = body.get("username") or "admin"
+    username = body.get("username") or "admin"
+    role_labels = {"admin": "管理员", "reviewer": "复核员", "inspector": "巡检员"}
+    selected = (body.get("role") or "").strip()
+    if selected and selected in role_labels:
+        if config.demo_mode:
+            with DEMO["lock"]:
+                row = next((x for x in DEMO["users"] if x["username"] == username), None)
+            if row and row["role"] != selected:
+                return jsonify({"message": "所选身份与账号角色不一致，请重新选择身份或账号"}), 401
+    session["user"] = username
     session["display_name"] = "系统管理员" if config.demo_mode else "巡检用户"
-    session["role"] = "admin" if config.demo_mode else "inspector"
+    session["role"] = selected if selected in role_labels else ("admin" if config.demo_mode else "inspector")
     return jsonify({"ok": True, "user": {"username": session["user"], "role": session["role"]},
                     "notice": "演示登录，未进行真实凭据校验" if config.demo_mode else "已登录"})
+
+
+@app.post("/api/register")
+def api_register():
+    import re
+    body = _json_body()
+    username = str(body.get("username") or "").strip()
+    password = str(body.get("password") or "")
+    display_name = str(body.get("display_name") or "").strip() or username
+    role = str(body.get("role") or "inspector").strip()
+    role_labels = {"admin": "管理员", "reviewer": "复核员", "inspector": "巡检员"}
+    if not re.match(r"^[A-Za-z0-9_.-]{3,32}$", username):
+        return jsonify({"message": "用户名需为 3~32 位字母、数字、下划线、点或连字符"}), 400
+    if len(password) < 6:
+        return jsonify({"message": "密码长度至少 6 位"}), 400
+    if role not in role_labels:
+        return jsonify({"message": "身份非法，仅支持管理员 / 复核员 / 巡检员"}), 400
+    with DEMO["lock"]:
+        if any(x["username"] == username for x in DEMO["users"]):
+            return jsonify({"message": "用户名已存在"}), 409
+        item = {"id": _next_id("users"), "username": username, "display_name": display_name[:64],
+                "role": role, "role_label": role_labels[role],
+                "menus": "仪表板、检测数据、检测任务、缺陷记录", "data_scope": "本部门路段",
+                "enabled": True, "updated_at": _now()}
+        DEMO["users"].append(item)
+        audit(DEMO, _actor(), "用户注册", username, f"身份={role_labels[role]}")
+    session["user"] = username
+    session["display_name"] = display_name
+    session["role"] = role
+    return jsonify({"ok": True, "item": item, "user": {"username": username, "display_name": display_name, "role": role},
+                    "notice": f"注册成功，已以「{role_labels[role]}」身份登录", "meta": {"source": "demo"}}), 201
 
 
 @app.post("/api/logout")

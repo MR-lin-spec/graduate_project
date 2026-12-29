@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>登录 · 道路缺陷巡检智能分析系统</title>
+  <title>登录 / 注册 · 道路缺陷巡检智能分析系统</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
@@ -16,7 +16,18 @@
     .login-feature { display: flex; gap: 10px; align-items: center; color: #C9DCF4; font-size: 13px; margin-top: 14px; }
     .login-feature i { color: #38BDF8; font-size: 17px; }
     .login-form-side { display: grid; place-items: center; background: #F5F7FA; padding: 32px; }
-    .login-card { width: 100%; max-width: 390px; background: #fff; border: 1px solid var(--border-main); border-radius: 16px; box-shadow: var(--shadow-modal); padding: 36px; }
+    .login-card { width: 100%; max-width: 430px; background: #fff; border: 1px solid var(--border-main); border-radius: 16px; box-shadow: var(--shadow-modal); padding: 32px 36px; }
+    .login-tabs { display: flex; gap: 6px; background: var(--bg-workspace); border-radius: 9px; padding: 4px; margin-bottom: 22px; }
+    .login-tabs button { flex: 1; border: 0; background: transparent; border-radius: 7px; padding: 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+    .login-tabs button.active { background: #fff; color: var(--brand-blue); box-shadow: 0 1px 4px rgba(15, 35, 65, .08); }
+    .role-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .role-card { border: 1.5px solid var(--border-main); border-radius: 9px; padding: 10px 6px; text-align: center; cursor: pointer; background: #fff; transition: all .15s ease; }
+    .role-card:hover { border-color: #8FBDF9; }
+    .role-card.active { border-color: var(--brand-blue); background: #EEF5FF; color: var(--brand-blue); }
+    .role-card i { display: block; font-size: 18px; margin-bottom: 4px; }
+    .role-card .role-name { font-size: 12px; font-weight: 700; }
+    .role-card .role-desc { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+    .role-card.active .role-desc { color: #4B7FC4; }
     @media (max-width: 767.98px) { .login-wrap { grid-template-columns: 1fr; } .login-hero { display: none; } }
   </style>
 </head>
@@ -40,9 +51,29 @@
   </div>
   <div class="login-form-side">
     <div class="login-card">
-      <h2 class="fw-bold mb-1" style="font-size:22px">欢迎登录</h2>
-      <p class="text-muted-2 small mb-4">请使用巡检员、复核员或管理员账号访问道路缺陷巡检工作台</p>
+      <h2 class="fw-bold mb-1" style="font-size:22px">道路缺陷巡检工作台</h2>
+      <p class="text-muted-2 small mb-3">选择身份登录，或注册新账号体验全部功能</p>
+      <div class="login-tabs">
+        <button type="button" class="active" data-tab="login">账号登录</button>
+        <button type="button" data-tab="register">注册新账号</button>
+      </div>
+
+      <!-- 登录表单 -->
       <form id="loginForm">
+        <div class="mb-3">
+          <label class="form-label">选择身份<span class="req">*</span></label>
+          <div class="role-grid" data-role-group="login">
+            <div class="role-card active" data-role="admin" data-account="admin">
+              <i class="bi bi-shield-lock-fill"></i><div class="role-name">管理员</div><div class="role-desc">全部权限</div>
+            </div>
+            <div class="role-card" data-role="reviewer" data-account="reviewer">
+              <i class="bi bi-clipboard2-check-fill"></i><div class="role-name">复核员</div><div class="role-desc">复核与回流</div>
+            </div>
+            <div class="role-card" data-role="inspector" data-account="inspector">
+              <i class="bi bi-person-badge-fill"></i><div class="role-name">巡检员</div><div class="role-desc">上传与检测</div>
+            </div>
+          </div>
+        </div>
         <div class="mb-3">
           <label class="form-label" for="username">用户名<span class="req">*</span></label>
           <input class="form-control" id="username" name="username" value="admin" required autocomplete="username">
@@ -61,7 +92,44 @@
           <i class="bi bi-info-circle me-1"></i>当前为<strong>前端演示模式</strong>，未接入认证后端；点击登录或下方按钮即可进入工作台。
         </div>
         <button class="btn btn-outline-primary w-100 mt-2 btn-sm" type="button" id="demoEnterBtn">直接进入演示工作台</button>
+        {% else %}
+        <div class="small text-muted-2 mt-3 mb-0">初始账号：admin / reviewer / inspector，默认密码见根目录 <span class="mono">.env</span> 中 INIT_*_PASSWORD；也可直接注册新账号。</div>
         {% endif %}
+      </form>
+
+      <!-- 注册表单 -->
+      <form id="registerForm" style="display:none">
+        <div class="mb-3">
+          <label class="form-label">选择注册身份<span class="req">*</span></label>
+          <div class="role-grid" data-role-group="register">
+            <div class="role-card active" data-role="inspector">
+              <i class="bi bi-person-badge-fill"></i><div class="role-name">巡检员</div><div class="role-desc">上传与检测</div>
+            </div>
+            <div class="role-card" data-role="reviewer">
+              <i class="bi bi-clipboard2-check-fill"></i><div class="role-name">复核员</div><div class="role-desc">复核与回流</div>
+            </div>
+            <div class="role-card" data-role="admin">
+              <i class="bi bi-shield-lock-fill"></i><div class="role-name">管理员</div><div class="role-desc">全部权限</div>
+            </div>
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="regUsername">用户名<span class="req">*</span></label>
+          <input class="form-control" id="regUsername" name="username" placeholder="3~32 位字母、数字、下划线、点或连字符" required autocomplete="username">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="regDisplayName">显示名称</label>
+          <input class="form-control" id="regDisplayName" name="display_name" placeholder="留空则使用用户名">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="regPassword">密码<span class="req">*</span></label>
+          <input class="form-control" id="regPassword" name="password" type="password" placeholder="至少 6 位" required minlength="6" autocomplete="new-password">
+        </div>
+        <div class="mb-4">
+          <label class="form-label" for="regPassword2">确认密码<span class="req">*</span></label>
+          <input class="form-control" id="regPassword2" name="password2" type="password" placeholder="再次输入密码" required minlength="6" autocomplete="new-password">
+        </div>
+        <button class="btn btn-primary w-100" type="submit" id="registerSubmit"><i class="bi bi-person-plus-fill"></i>注册并登录</button>
       </form>
     </div>
   </div>
@@ -71,19 +139,78 @@
 <script src="{{ url_for('static', filename='js/ui.js') }}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-  function enter() {
-    const btn = document.getElementById('loginSubmit');
-    btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>进入中...';
-    API.post('/api/login', {
-      username: document.getElementById('username').value,
-      password: document.getElementById('password').value,
-    }).then(() => {
-      location.href = '/dashboard';
-    }).catch(() => { btn.disabled = false; btn.innerHTML = '<i class="bi bi-box-arrow-in-right"></i>登录系统'; });
+  const selectedRole = { login: 'admin', register: 'inspector' };
+  const loginForm = document.getElementById('loginForm');
+  const registerForm = document.getElementById('registerForm');
+
+  document.querySelectorAll('.login-tabs button').forEach((tab) => tab.addEventListener('click', () => {
+    document.querySelectorAll('.login-tabs button').forEach((b) => b.classList.toggle('active', b === tab));
+    const isLogin = tab.dataset.tab === 'login';
+    loginForm.style.display = isLogin ? '' : 'none';
+    registerForm.style.display = isLogin ? 'none' : '';
+  }));
+
+  document.querySelectorAll('[data-role-group]').forEach((group) => {
+    const scope = group.dataset.roleGroup;
+    group.querySelectorAll('.role-card').forEach((card) => card.addEventListener('click', () => {
+      group.querySelectorAll('.role-card').forEach((c) => c.classList.remove('active'));
+      card.classList.add('active');
+      selectedRole[scope] = card.dataset.role;
+      if (scope === 'login' && card.dataset.account) {
+        document.getElementById('username').value = card.dataset.account;
+      }
+    }));
+  });
+
+  function submitting(btn, busy) {
+    btn.disabled = busy;
+    btn.innerHTML = busy
+      ? '<span class="spinner-border spinner-border-sm me-1"></span>处理中...'
+      : btn.dataset.label;
   }
-  document.getElementById('loginForm').addEventListener('submit', (e) => { e.preventDefault(); enter(); });
+  document.getElementById('loginSubmit').dataset.label = '<i class="bi bi-box-arrow-in-right"></i>登录系统';
+  document.getElementById('registerSubmit').dataset.label = '<i class="bi bi-person-plus-fill"></i>注册并登录';
+
+  loginForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('loginSubmit');
+    submitting(btn, true);
+    API.post('/api/login', {
+      username: document.getElementById('username').value.trim(),
+      password: document.getElementById('password').value,
+      role: selectedRole.login,
+    }).then(() => { location.href = '/dashboard'; })
+      .catch(() => { submitting(btn, false); });
+  });
+
+  registerForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const pw = document.getElementById('regPassword').value;
+    const pw2 = document.getElementById('regPassword2').value;
+    if (pw !== pw2) { UI.toast('两次输入的密码不一致', 'warning'); return; }
+    const btn = document.getElementById('registerSubmit');
+    submitting(btn, true);
+    API.post('/api/register', {
+      username: document.getElementById('regUsername').value.trim(),
+      display_name: document.getElementById('regDisplayName').value.trim(),
+      password: pw,
+      role: selectedRole.register,
+    }).then((res) => {
+      UI.toast(res.notice || '注册成功，已自动登录', 'success');
+      location.href = '/dashboard';
+    }).catch(() => { submitting(btn, false); });
+  });
+
   const demo = document.getElementById('demoEnterBtn');
-  if (demo) demo.addEventListener('click', enter);
+  if (demo) demo.addEventListener('click', () => {
+    const btn = document.getElementById('loginSubmit');
+    submitting(btn, true);
+    API.post('/api/login', {
+      username: document.getElementById('username').value.trim() || 'admin',
+      password: document.getElementById('password').value,
+    }).then(() => { location.href = '/dashboard'; })
+      .catch(() => { submitting(btn, false); });
+  });
 });
 </script>
 </body>
