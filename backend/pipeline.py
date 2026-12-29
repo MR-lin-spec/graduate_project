@@ -623,8 +623,11 @@ def run_task(task_id: int, on_stage=None) -> dict:
                         detected = []
                         yolo_log.info("跳过帧推理（推理器未就绪）：task=%s dataset=%s frame=%s", task.id, dataset.id, frame_idx)
                     emit(3, 40 + int(30 * (s_idx + 1) / max(1, len(schedule))))
-                    # 跨帧轨迹聚合：同类别且 IoU > 0.35 视为同一缺陷轨迹
+                    # 跨帧轨迹聚合：同类别且 IoU > 0.35 视为同一缺陷轨迹；记录逐帧 bbox 供预览随帧移动
                     for bbox, conf, code, name in detected:
+                        point = {"frame_idx": frame_idx, "frame_sec": round(frame_sec, 3),
+                                 "frame_time": _fmt_time(frame_sec),
+                                 "bbox": [round(v, 1) for v in bbox], "conf": round(conf, 3)}
                         matched = None
                         for track in tracks:
                             if track["code"] == code and _io(bbox, track["bbox"]) > 0.35:
@@ -634,13 +637,14 @@ def run_task(task_id: int, on_stage=None) -> dict:
                             matched["bbox"] = bbox
                             matched["conf"] = max(matched["conf"], conf)
                             matched["frames"] += 1
+                            matched["trajectory"].append(point)
                             continue
                         track_id = f"T-{dataset.id}-{len(tracks) + 1:03d}"
                         tracks.append({"bbox": bbox, "conf": conf, "code": code,
                                        "name": name, "frames": 1, "track_id": track_id,
                                        "frame": frame, "frame_sec": frame_sec,
                                        "frame_time": _fmt_time(frame_sec),
-                                       "frame_idx": frame_idx})
+                                       "frame_idx": frame_idx, "trajectory": [point]})
                 task_log.info("轨迹聚合完成：task=%s dataset=%s tracks=%s", task.id, dataset.id, len(tracks))
                 if not tracks:
                     task_log.info("YOLO 无候选框：task=%s dataset=%s，等待 VLM 兜底审查（如启用）", task.id, dataset.id)
@@ -672,6 +676,8 @@ def run_task(task_id: int, on_stage=None) -> dict:
                     evidence = _evidence_images(track["frame"], track["bbox"], defect.category_code,
                                                 defect.category_name, defect.severity, task.id, defect.id)
                     defect.evidence = {**(defect.evidence or {}), **evidence, "original": f"/api/media/{dataset.object_key}"}
+                    if dataset.kind == "video" and track.get("trajectory"):
+                        defect.evidence["trajectory"] = track["trajectory"]
                     if dataset.object_key:
                         defect.evidence["frame"] = f"/api/media/{dataset.object_key}"
                     if task.evidence_video and dataset.kind == "video":

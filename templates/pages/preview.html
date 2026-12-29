@@ -6,7 +6,7 @@
 <div class="preview-header">
   <div>
     <h1><i class="bi bi-easel2 me-2 text-info"></i>检测结果预览与叠加</h1>
-    <div class="sub">DEFECT OVERLAY · 单画面仅叠加单一缺陷类别 · 支持双路独立预览</div>
+    <div class="sub">DEFECT OVERLAY · 单画面仅叠加单一缺陷类别 · 视频缺陷框随播放帧同步 · 支持双路独立预览</div>
   </div>
   <div class="d-flex align-items-center gap-2 flex-wrap">
     <button class="preview-dark-btn layout-btn" data-layout="1">单路</button>
@@ -61,14 +61,6 @@
           <div class="preview-overlay-bottom"><span id="previewCode2">VIEW 02</span><span class="preview-time">--:--:--</span></div>
         </div>
       </div>
-    </div>
-    <div class="preview-timeline">
-      <i class="bi bi-play-circle text-info"></i>
-      <span id="previewTimeLabel">00:00</span>
-      <input type="range" id="previewTimeline" min="0" max="96" value="0">
-      <span id="previewDurationLabel">01:36</span>
-      <select class="form-select form-select-sm preview-dark-select" id="previewDefectSelect" style="width:auto"><option value="">定位缺陷</option></select>
-      <span class="badge bg-info" id="previewFrameHint">定位到缺陷出现时间</span>
     </div>
   </div>
 
