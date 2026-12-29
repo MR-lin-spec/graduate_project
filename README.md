@@ -1,3 +1,47 @@
+## 0. 环境配置办法（置顶速查）
+
+> 依据 [`report/本机环境说明.md`](./report/本机环境说明.md)、[`report/数据库环境配置.md`](./report/数据库环境配置.md)、[`report/后端架构说明.md`](./report/后端架构说明.md)、[`report/前端架构说明.md`](./report/前端架构说明.md) 与当前代码同步，2026-12-29 更新。完整步骤见第 2~5 章。
+
+**① Python 环境**：复用 Conda `yolomaster`（Python 3.12.4，已含 Flask 3.1.2、SQLAlchemy 2.1.10、PyMySQL、redis、minio、PyTorch 2.6+cu124、Ultralytics 8.4.199、OpenCV 4.12、Pillow、psutil、python-dotenv），不要重复安装核心包；系统工具需 FFmpeg 4.4.2、`pdftotext`、LibreOffice（PDF 报告）。
+
+**② 中间件配置文件**：
+
+```bash
+cd /home/yf/mnt/data/graduate/graduate_project
+cp infra/.env.example infra/.env && chmod 600 infra/.env   # MySQL / Redis / MinIO 本机凭据
+cp .env.example .env && chmod 600 .env                     # 应用、账号与算法配置
+```
+
+加载优先级：**显式环境变量 > 根目录 `.env`（非空值） > `infra/.env`**；两个文件均被 `.gitignore` 排除，严禁提交真实口令。`infra/.env` 关键项：`MYSQL_HOST/PORT/DATABASE/USER/PASSWORD`、`REDIS_HOST/PORT/PASSWORD`、`MINIO_ENDPOINT/ROOT_USER/ROOT_PASSWORD/BUCKET/DATA_DIR`。根目录 `.env` 关键项：`BACKEND_API_BASE_URL=http://127.0.0.1:8081`（留空为演示模式）、`APP_SECRET_KEY`、`INIT_*_PASSWORD`（统一 `admin123456`）、`VLM_API_BASE_URL/VLM_API_KEY/VLM_MODEL`、`ASSISTANT_MODEL`（可选，留空同 `VLM_MODEL`）、`YOLO_IMGSZ=640`。
+
+**③ 一键启动与检查**：
+
+```bash
+conda activate yolomaster
+scripts/start-all.sh start --no-follow     # 中间件 → 建表初始化 → 后端 API(8081)+Worker → 前端(8080)
+scripts/start-all.sh status                # 服务状态、Worker 心跳、GPU/CUDA 探测
+scripts/start-all.sh restart-api --no-follow   # 仅重启后端（新增 API/鉴权/日志生效）
+scripts/start-all.sh restart-worker --no-follow # 仅重启 Worker（YOLO/VLM 管线生效）
+python scripts/init-db.py                  # 幂等建表与字典/三级账号初始化
+```
+
+前端访问 `http://127.0.0.1:8080`，默认账号 `admin` / `reviewer` / `inspector`，初始密码均为 `admin123456`（登录页支持身份选择与新用户注册，注册与 VLM 共用同一 API Key）。端口：前端 8080、后端 8081、MySQL 3306、Redis 6379、MinIO API/Console 9000/9001、MediaMTX 8554/8888/8889/9997。
+
+**④ 连通性与算法自检**：
+
+```bash
+set -a; source infra/.env; set +a
+conda run -n yolomaster python -c 'import os,pymysql,redis; from minio import Minio; c=pymysql.connect(host=os.getenv("MYSQL_HOST"),port=int(os.getenv("MYSQL_PORT")),user=os.getenv("MYSQL_USER"),password=os.getenv("MYSQL_PASSWORD"),database=os.getenv("MYSQL_DATABASE"),connect_timeout=5); print("MySQL:",c.get_server_info()); c.close(); r=redis.Redis(host=os.getenv("REDIS_HOST"),port=int(os.getenv("REDIS_PORT")),password=os.getenv("REDIS_PASSWORD"),socket_connect_timeout=5,decode_responses=True); print("Redis:",r.ping()); m=Minio(os.getenv("MINIO_ENDPOINT"),access_key=os.getenv("MINIO_ROOT_USER"),secret_key=os.getenv("MINIO_ROOT_PASSWORD"),secure=False); print("MinIO:",[b.name for b in m.list_buckets()])'
+set -a; source .env; set +a
+curl -sS "$VLM_API_BASE_URL/chat/completions" -H "Authorization: Bearer $VLM_API_KEY" -H "Content-Type: application/json" -d "{\"model\":\"$VLM_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"回复 OK\"}],\"max_tokens\":16}"
+```
+
+YOLO 推理**仅接受 `.onnx`**（推荐 `opset=17`、`imgsz=640` 与 `YOLO_IMGSZ` 一致），上传 `.pt` 返回 400；VLM 与巡检助手共用 `VLM_API_BASE_URL` / `VLM_API_KEY`，默认模型 `qwen3-vl-plus`（对话型视觉模型），可设 `ASSISTANT_MODEL` 单独覆盖。
+
+**⑤ 运行日志**：`logs/yolo.log`、`logs/vlm.log`、`logs/task.log`、`logs/assistant.log` 按域记录 YOLO/VLM/任务/问答实际运行与状态（10MB 滚动保留 5 份，详见 [`report/日志说明文档.md`](./report/日志说明文档.md)）；`logs/api-trace.log`、`logs/backend-api.log`、`logs/backend-worker.log`、`logs/frontend.log` 记录请求与进程异常。
+
+---
+
 # 道路缺陷巡检智能分析系统
 
 > 更新日期：2026-12-27
@@ -194,7 +238,7 @@ scripts/start-backend.sh status    # 查看运行状态与 PID
 scripts/start-backend.sh stop      # 停止 API 与 Worker
 ```
 
-日志分别位于 `logs/backend-api.log`、`logs/backend-worker.log`；PID 位于 `infra/backend-api.pid`、`infra/backend-worker.pid`。也可分开运行：`python -m backend.app` 与 `python -m backend.worker`。
+日志分别位于 `logs/backend-api.log`、`logs/backend-worker.log`；PID 位于 `infra/backend-api.pid`、`infra/backend-worker.pid`。也可分开运行：`python -m backend.app` 与 `python -m backend.worker`。精细化算法与业务日志按域分写在 `logs/yolo.log`、`logs/vlm.log`、`logs/task.log`、`logs/assistant.log`（说明见 `report/日志说明文档.md`）；请求追踪在 `logs/api-trace.log`。
 
 ### 4.2 后端配置项（根目录 `.env`）
 
@@ -208,7 +252,7 @@ scripts/start-backend.sh stop      # 停止 API 与 Worker
 | `EVIDENCE_VIDEO_SECONDS` | `10` | 缺陷触发前后证据视频半窗长度（秒） |
 | `API_TIMEOUT_SECONDS` / `PROBE_TIMEOUT_SECONDS` | `5` / `1` | 前端代理超时与健康探测 TCP 超时 |
 
-认证方式：登录成功后后端通过 `Set-Cookie: rdi_auth_token=<HMAC 令牌>` 下发 HttpOnly Cookie；前端代理透传 Cookie，浏览器访问 8080 即可完成鉴权。除 `/api/login`、`/api/health` 外全部接口需登录，`/api/users`、`/api/audit`、`/api/settings` 仅管理员可访问。
+认证方式：登录页可选择身份（管理员/复核员/巡检员）并自助注册新账号（`POST /api/register`，注册时可选角色，成功后自动登录）；登录成功后后端通过 `Set-Cookie: rdi_auth_token=<HMAC 令牌>` 下发 HttpOnly Cookie；前端代理透传 Cookie，浏览器访问 8080 即可完成鉴权。除 `/api/login`、`/api/register`、`/api/health` 外全部接口需登录，`/api/users`、`/api/audit`、`/api/settings` 仅管理员可访问。顶栏与侧栏均随当前登录身份实时显示。
 
 ### 4.3 健康检查
 
@@ -371,7 +415,8 @@ VLM_MODEL=
 | `YOLO_UNAVAILABLE_FAIL` | 根目录 `.env` | `true` | ONNX 加载失败时任务标记 `failed`；设 `false` 降级为空候选 |
 | `CUDA_VISIBLE_DEVICES` | 根目录 `.env` | 未设置 | ONNX Runtime 执行提供程序由 Ultralytics 自动选择（有 CUDA 用 GPU，否则 CPU）；设为 `""` 可强制 CPU |
 | `MAX_UPLOAD_MB` | 根目录 `.env` | `200` | 单文件上传上限（含 `.onnx` 模型） |
-| `VLM_API_BASE_URL` / `VLM_API_KEY` / `VLM_MODEL` | 根目录 `.env` | 空 | 精细判断端点；留空时自动降级为 YOLO 粗筛（见 5.2） |
+| `VLM_API_BASE_URL` / `VLM_API_KEY` / `VLM_MODEL` | 根目录 `.env` | 空 | 精细判断端点（本机为 DashScope 兼容模式 + `qwen3-vl-plus`）；留空时自动降级为 YOLO 粗筛（见 5.2） |
+| `ASSISTANT_MODEL` | 根目录 `.env` | 空（同 `VLM_MODEL`） | 巡检助手问答模型；与 VLM 共用 `VLM_API_BASE_URL`/`VLM_API_KEY`，模型异常回退模板回答，日志 `engine=llm\|template` |
 | `MINIO_ENDPOINT` / `MINIO_BUCKET` / `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | **`infra/.env`** | 见 `infra/.env.example` | MinIO 连接与桶名，由后端内部读取，不在根目录 `.env` 修改 |
 
 查看后端实际生效的配置（确认改对了文件）：
