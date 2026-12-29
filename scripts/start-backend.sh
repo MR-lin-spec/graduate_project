@@ -76,8 +76,16 @@ stop_one() {
 start_one() {
   local name="$1" pid_file="$2" hash_file="$3" log_file="$4"
   shift 4
-  local hash_now
+  local hash_now mod="${@: -1}" tracked_pid=""
   hash_now="$(code_hash)"
+  [[ -f "$pid_file" ]] && tracked_pid="$(cat "$pid_file")"
+  # 清理历史多次启动遗留的同模块进程：旧代码 Worker 会抢占 Redis 队列并跳过日志/精细判断
+  local p
+  for p in $(pgrep -f " -m ${mod}$" 2>/dev/null || true); do
+    [[ "$p" == "$$" || "$p" == "$PPID" || "$p" == "$tracked_pid" ]] && continue
+    info "清理遗留 $name 进程 PID $p"
+    kill "$p" 2>/dev/null || true
+  done
   if alive "$pid_file"; then
     if [[ -f "$hash_file" && "$(cat "$hash_file")" == "$hash_now" ]]; then
       info "$name 已在运行 (PID $(cat "$pid_file"))，代码未变化"

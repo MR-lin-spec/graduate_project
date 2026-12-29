@@ -42,7 +42,7 @@
     const mediaUrl = d.object_key ? `/api/media/${encodeURI(d.object_key)}` : '';
     const mediaHtml = mediaUrl
       ? (d.kind === 'video'
-        ? `<video class="preview-photo" id="previewVideo${idx}" src="${esc(mediaUrl)}" muted playsinline preload="metadata"></video>`
+        ? `<video class="preview-photo" id="previewVideo${idx}" src="${esc(mediaUrl)}" controls muted playsinline preload="metadata"></video>`
         : `<img class="preview-photo" src="${esc(mediaUrl)}" alt="${esc(d.name || '')}">`)
       : '';
     canvas.className = 'preview-canvas has-data' + (mediaUrl ? ' has-photo' : '');

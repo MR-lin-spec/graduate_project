@@ -278,8 +278,14 @@ def _load_frame(dataset: Dataset, data: bytes, frame_idx: int, frame_time: float
         path = tmp.name
     try:
         cap = cv2.VideoCapture(path)
-        cap.set(cv2.CAP_PROP_POS_MSEC, frame_time * 1000)
-        ok, frame = cap.read()
+        ok, frame = False, None
+        # 优先按帧号精确寻址，失败时回退按时间戳寻址（兼容可变帧率/不精确索引的编码）
+        if frame_idx is not None and dataset.frames:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(frame_idx))
+            ok, frame = cap.read()
+        if not ok:
+            cap.set(cv2.CAP_PROP_POS_MSEC, frame_time * 1000)
+            ok, frame = cap.read()
         cap.release()
         return frame if ok else None
     finally:
@@ -587,7 +593,7 @@ def run_task(task_id: int, on_stage=None) -> dict:
                               task.id, dataset.id, dataset.name, dataset.kind, len(schedule), task.roi)
                 emit(2, 20 + int(10 * d_idx / max(1, len(datasets))))
                 tracks: list[dict] = []
-                for frame_idx, frame_sec in schedule:
+                for s_idx, (frame_idx, frame_sec) in enumerate(schedule):
                     frame = _load_frame(dataset, raw, frame_idx, frame_sec)
                     if frame is None:
                         yolo_log.warning("帧加载失败：task=%s dataset=%s frame=%s", task.id, dataset.id, frame_idx)
@@ -616,7 +622,7 @@ def run_task(task_id: int, on_stage=None) -> dict:
                     else:
                         detected = []
                         yolo_log.info("跳过帧推理（推理器未就绪）：task=%s dataset=%s frame=%s", task.id, dataset.id, frame_idx)
-                    emit(3, 40 + int(30 * (frame_idx + 1) / max(1, len(schedule))))
+                    emit(3, 40 + int(30 * (s_idx + 1) / max(1, len(schedule))))
                     # 跨帧轨迹聚合：同类别且 IoU > 0.35 视为同一缺陷轨迹
                     for bbox, conf, code, name in detected:
                         matched = None

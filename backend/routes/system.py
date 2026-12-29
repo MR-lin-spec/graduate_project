@@ -334,4 +334,27 @@ def media(object_key: str):
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "json": "application/json",
     }.get(ext, "application/octet-stream")
-    return Response(data, mimetype=mime, headers={"Cache-Control": "private, max-age=300"})
+    total = len(data)
+    range_hdr = request.headers.get("Range")
+    if range_hdr and range_hdr.startswith("bytes="):
+        try:
+            spec = range_hdr[6:].split(",")[0].strip()
+            start_s, end_s = spec.split("-", 1)
+            if start_s == "":
+                suffix = int(end_s)
+                start, end = max(0, total - suffix), total - 1
+            else:
+                start = int(start_s)
+                end = min(total - 1, int(end_s)) if end_s else total - 1
+            if start < 0 or start >= total or end < start:
+                return Response(status=416, headers={"Content-Range": f"bytes */{total}", "Accept-Ranges": "bytes"})
+            chunk = data[start:end + 1]
+            return Response(chunk, status=206, mimetype=mime, headers={
+                "Content-Range": f"bytes {start}-{end}/{total}",
+                "Accept-Ranges": "bytes", "Content-Length": str(len(chunk)),
+                "Cache-Control": "private, max-age=300",
+            })
+        except (ValueError, TypeError):
+            pass
+    return Response(data, mimetype=mime,
+                    headers={"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=300"})
