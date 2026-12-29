@@ -33,3 +33,4 @@ venv/
 .marscode/
 tmp/aha/
 *.tar.gz
+*.tar
