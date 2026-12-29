@@ -32,3 +32,4 @@ venv/
 # IDE 设备元数据与临时目录
 .marscode/
 tmp/aha/
+*.tar.gz
