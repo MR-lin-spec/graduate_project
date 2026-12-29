@@ -26,7 +26,7 @@ def login():
     with session_scope() as db:
         user = db.scalars(select(User).where(User.username == username)).first()
         if not user or not user.enabled or not verify_password(user.password_hash, password):
-            return err("用户名或密码错误，或账号已禁用", 401)
+            return err("用户名或密码错误，或账号已禁用；内置账号初始密码见 .env 中 INIT_*_PASSWORD", 401)
         selected_role = str(body.get("role") or "").strip()
         if selected_role and selected_role in ROLE_LABELS and selected_role != user.role:
             return err("所选身份与账号角色不一致，请重新选择身份或账号", 401)
@@ -58,7 +58,7 @@ def register():
         return err("身份非法，仅支持管理员 / 复核员 / 巡检员")
     with session_scope() as db:
         if db.scalars(select(User).where(User.username == username)).first():
-            return err("用户名已存在", 409)
+            return err(f"用户名「{username}」已存在，请更换用户名（admin / reviewer / inspector 为内置账号）", 409)
         user = User(
             username=username, display_name=display_name[:64], role=role,
             password_hash=hash_password(password),

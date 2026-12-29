@@ -73,6 +73,7 @@
               <i class="bi bi-person-badge-fill"></i><div class="role-name">巡检员</div><div class="role-desc">上传与检测</div>
             </div>
           </div>
+          <div class="small text-muted-2 mt-2" id="loginRoleHint">管理员对应内置账号：admin</div>
         </div>
         <div class="mb-3">
           <label class="form-label" for="username">用户名<span class="req">*</span></label>
@@ -81,7 +82,9 @@
         <div class="mb-3">
           <label class="form-label" for="password">密码<span class="req">*</span></label>
           <input class="form-control" id="password" name="password" type="password" placeholder="请输入密码" required autocomplete="current-password">
+          <div class="form-text-help mt-1">内置账号 admin / reviewer / inspector 的初始密码见根目录 <span class="mono">.env</span> 中 <span class="mono">INIT_*_PASSWORD</span>（示例 <span class="mono">.env.example</span> 为 admin123456）。</div>
         </div>
+        <div class="alert alert-danger small py-2 mb-3" id="loginError" style="display:none"></div>
         <div class="form-check mb-4">
           <input class="form-check-input" type="checkbox" id="remember" checked>
           <label class="form-check-label small text-muted-2" for="remember">记住登录状态</label>
@@ -115,7 +118,7 @@
         </div>
         <div class="mb-3">
           <label class="form-label" for="regUsername">用户名<span class="req">*</span></label>
-          <input class="form-control" id="regUsername" name="username" placeholder="3~32 位字母、数字、下划线、点或连字符" required autocomplete="username">
+          <input class="form-control" id="regUsername" name="reg_user" placeholder="请输入新用户名，不能与 admin / reviewer / inspector 重复" required autocomplete="off">
         </div>
         <div class="mb-3">
           <label class="form-label" for="regDisplayName">显示名称</label>
@@ -129,6 +132,7 @@
           <label class="form-label" for="regPassword2">确认密码<span class="req">*</span></label>
           <input class="form-control" id="regPassword2" name="password2" type="password" placeholder="再次输入密码" required minlength="6" autocomplete="new-password">
         </div>
+        <div class="alert alert-danger small py-2 mt-3 mb-3" id="regError" style="display:none"></div>
         <button class="btn btn-primary w-100" type="submit" id="registerSubmit"><i class="bi bi-person-plus-fill"></i>注册并登录</button>
       </form>
     </div>
@@ -143,11 +147,18 @@ document.addEventListener('DOMContentLoaded', () => {
   const loginForm = document.getElementById('loginForm');
   const registerForm = document.getElementById('registerForm');
 
+  const roleHints = { admin: '管理员对应内置账号：admin', reviewer: '复核员对应内置账号：reviewer', inspector: '巡检员对应内置账号：inspector' };
+  const regError = document.getElementById('regError');
+
   document.querySelectorAll('.login-tabs button').forEach((tab) => tab.addEventListener('click', () => {
     document.querySelectorAll('.login-tabs button').forEach((b) => b.classList.toggle('active', b === tab));
     const isLogin = tab.dataset.tab === 'login';
     loginForm.style.display = isLogin ? '' : 'none';
     registerForm.style.display = isLogin ? 'none' : '';
+    if (!isLogin) {
+      document.getElementById('regUsername').value = '';
+      regError.style.display = 'none';
+    }
   }));
 
   document.querySelectorAll('[data-role-group]').forEach((group) => {
@@ -158,6 +169,7 @@ document.addEventListener('DOMContentLoaded', () => {
       selectedRole[scope] = card.dataset.role;
       if (scope === 'login' && card.dataset.account) {
         document.getElementById('username').value = card.dataset.account;
+        document.getElementById('loginRoleHint').textContent = roleHints[card.dataset.role];
       }
     }));
   });
@@ -171,8 +183,10 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('loginSubmit').dataset.label = '<i class="bi bi-box-arrow-in-right"></i>登录系统';
   document.getElementById('registerSubmit').dataset.label = '<i class="bi bi-person-plus-fill"></i>注册并登录';
 
+  const loginError = document.getElementById('loginError');
   loginForm.addEventListener('submit', (e) => {
     e.preventDefault();
+    loginError.style.display = 'none';
     const btn = document.getElementById('loginSubmit');
     submitting(btn, true);
     API.post('/api/login', {
@@ -180,25 +194,45 @@ document.addEventListener('DOMContentLoaded', () => {
       password: document.getElementById('password').value,
       role: selectedRole.login,
     }).then(() => { location.href = '/dashboard'; })
-      .catch(() => { submitting(btn, false); });
+      .catch((err) => {
+        submitting(btn, false);
+        loginError.textContent = err.message || '登录失败，请检查账号与密码';
+        loginError.style.display = 'block';
+      });
   });
 
   registerForm.addEventListener('submit', (e) => {
     e.preventDefault();
+    regError.style.display = 'none';
     const pw = document.getElementById('regPassword').value;
     const pw2 = document.getElementById('regPassword2').value;
     if (pw !== pw2) { UI.toast('两次输入的密码不一致', 'warning'); return; }
     const btn = document.getElementById('registerSubmit');
+    const username = document.getElementById('regUsername').value.trim();
     submitting(btn, true);
     API.post('/api/register', {
-      username: document.getElementById('regUsername').value.trim(),
+      username,
       display_name: document.getElementById('regDisplayName').value.trim(),
       password: pw,
       role: selectedRole.register,
     }).then((res) => {
       UI.toast(res.notice || '注册成功，已自动登录', 'success');
       location.href = '/dashboard';
-    }).catch(() => { submitting(btn, false); });
+    }).catch((err) => {
+      submitting(btn, false);
+      regError.innerHTML = '';
+      regError.appendChild(document.createTextNode(err.message || '注册失败，请稍后重试'));
+      if (err.message && err.message.includes('已存在')) {
+        const suggestion = `${username}_${selectedRole.register}`;
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'btn btn-link btn-sm p-0 ms-1';
+        link.textContent = `改用「${suggestion}」`;
+        link.addEventListener('click', () => { document.getElementById('regUsername').value = suggestion; regError.style.display = 'none'; });
+        regError.appendChild(link);
+      }
+      regError.style.display = 'block';
+    });
   });
 
   const demo = document.getElementById('demoEnterBtn');

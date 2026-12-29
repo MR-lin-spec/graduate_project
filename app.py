@@ -377,7 +377,7 @@ def api_register():
         return jsonify({"message": "身份非法，仅支持管理员 / 复核员 / 巡检员"}), 400
     with DEMO["lock"]:
         if any(x["username"] == username for x in DEMO["users"]):
-            return jsonify({"message": "用户名已存在"}), 409
+            return jsonify({"message": f"用户名「{username}」已存在，请更换用户名（admin / reviewer / inspector 为内置账号）"}), 409
         item = {"id": _next_id("users"), "username": username, "display_name": display_name[:64],
                 "role": role, "role_label": role_labels[role],
                 "menus": "仪表板、检测数据、检测任务、缺陷记录", "data_scope": "本部门路段",
