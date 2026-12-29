@@ -69,6 +69,8 @@ class BackendConfig:
     vlm_model: str = os.getenv("VLM_MODEL", "")
     vlm_timeout: float = _float("VLM_TIMEOUT_SECONDS", 20)
     vlm_queue_delay_threshold: int = _int("VLM_QUEUE_DELAY_THRESHOLD", 15)
+    # 巡检助手与 VLM 共用同一 API Key / Base URL；模型默认与 VLM 一致，可单独覆盖
+    assistant_model: str = os.getenv("ASSISTANT_MODEL", "").strip() or vlm_model
 
     weights_dir: str = os.getenv("YOLO_WEIGHTS_DIR") or str(ROOT / "storage" / "models")
     evidence_dir: str = os.getenv("EVIDENCE_WORK_DIR") or str(ROOT / "storage" / "tmp")
