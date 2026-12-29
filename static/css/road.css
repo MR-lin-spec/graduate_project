@@ -38,6 +38,7 @@
   position: relative; font-size: 22px;
 }
 .evidence-thumb .evidence-hint { position: absolute; bottom: 6px; font-size: 10px; color: #C7DDF7; }
+.evidence-thumb img, .evidence-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .evidence-title { font-size: 11px; padding: 6px 8px; color: var(--text-secondary); font-weight: 600; }
 
 /* 缺陷缩略卡片 */

@@ -37,7 +37,11 @@
     btn.addEventListener('click', () => {
       btn.querySelector('i').classList.add('bi-arrow-repeat');
       window.dispatchEvent(new CustomEvent('app:refresh'));
+      try { localStorage.setItem('rdi:refresh', String(Date.now())); } catch (_) {}
       setTimeout(() => btn.querySelector('i').classList.remove('bi-arrow-repeat'), 600);
+    });
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'rdi:refresh') window.dispatchEvent(new CustomEvent('app:refresh'));
     });
   }
 

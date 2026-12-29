@@ -12,8 +12,13 @@
     try {
       const res = await API.get(`/api/defects?${params}`);
       if (!res) return;
-      st.items = res.items || []; st.total = res.total || 0; st.render();
-    } catch (_) {}
+      st.items = res.items || []; st.total = res.total || 0; render();
+    } catch (err) {
+      tbody.innerHTML = UI.emptyRow(10, '缺陷记录加载失败', err.message || '请检查后端服务',
+        '<button class="btn btn-outline-primary btn-sm mt-2" data-retry><i class="bi bi-arrow-clockwise me-1"></i>重试</button>');
+      tbody.querySelector('[data-retry]')?.addEventListener('click', load);
+      UI.pagination({ barId: 'defect', page: 1, pageSize: st.pageSize, total: 0, onChange: () => {} });
+    }
   }
 
   function render() {
@@ -44,18 +49,31 @@
       onChange: (p, ps) => { st.page = p; st.pageSize = ps; load(); } });
   }
 
-  function openDetail(d) {
-    const g = d.geometry || {}, l = d.location || {};
+  async function openDetail(d) {
+    const g = d.geometry || {}, l = d.location || {}, ev = d.evidence || {};
+    const catRes = await API.get('/api/categories?limit=100', { silent: true }).catch(() => null);
+    const cats = (catRes && catRes.items) || [];
+    const catMap = {};
+    cats.forEach((c) => { catMap[c.code] = c.name; });
+    if (!catMap[d.category_code]) catMap[d.category_code] = d.category_name;
+    const evCard = (url, icon, hint, title, isVideo) => {
+      const media = url
+        ? (isVideo
+          ? `<video src="${esc(url)}" muted controls playsinline></video>`
+          : `<img src="${esc(url)}" alt="${esc(title)}">`)
+        : `<i class="bi ${icon}"></i><span class="evidence-hint">${esc(hint)}</span>`;
+      return `<div class="evidence-card"><div class="evidence-thumb">${media}</div><div class="evidence-title">${esc(title)}</div></div>`;
+    };
     const body = `
       <div class="row g-3">
         <div class="col-md-6">
           <div class="evidence-grid mb-3">
-            <div class="evidence-card"><div class="evidence-thumb"><i class="bi bi-image"></i><span class="evidence-hint">原图 / 抽帧</span></div><div class="evidence-title">原始画面</div></div>
-            <div class="evidence-card"><div class="evidence-thumb"><i class="bi bi-crop"></i><span class="evidence-hint">YOLO 候选裁剪</span></div><div class="evidence-title">裁剪图</div></div>
-            <div class="evidence-card"><div class="evidence-thumb"><i class="bi bi-bounding-box"></i><span class="evidence-hint">缺陷框 + 标签</span></div><div class="evidence-title">叠加图</div></div>
-            <div class="evidence-card"><div class="evidence-thumb"><i class="bi bi-film"></i><span class="evidence-hint">前后约 10 秒 MP4</span></div><div class="evidence-title">证据视频</div></div>
+            ${evCard(ev.original || ev.frame, 'bi-image', '原图 / 抽帧', '原始画面', false)}
+            ${evCard(ev.crop, 'bi-crop', 'YOLO 候选裁剪', '裁剪图', false)}
+            ${evCard(ev.overlay, 'bi-bounding-box', '缺陷框 + 标签', '叠加图', false)}
+            ${evCard(ev.video_clip, 'bi-film', '前后约 10 秒 MP4', '证据视频', true)}
           </div>
-          <div class="small text-muted-2 mb-3"><i class="bi bi-info-circle me-1"></i>演示模式为证据占位；接入 MinIO 后展示真实原图、抽帧、叠加图与证据视频。</div>
+          <div class="small text-muted-2 mb-3"><i class="bi bi-info-circle me-1"></i>证据来自 MinIO 对象存储；无对应文件时显示占位。</div>
           <div class="fw-semibold small mb-1">VLM 判定依据 / 思维链</div>
           <div class="chat-think mb-3">${esc(d.reasoning)}</div>
           <div class="small text-muted-2 mono">参数快照：${esc(d.params_snapshot)}</div>
@@ -86,7 +104,7 @@
           <div class="fw-semibold small mb-1">人工复核</div>
           <form id="reviewForm"><div class="row">
             <div class="col-md-6 mb-2"><label class="form-label">修正类别</label><select class="form-select" name="category_code">
-              ${['crack', 'pothole', 'rutting', 'subsidence', 'manhole'].map((c) => `<option value="${c}" ${c === d.category_code ? 'selected' : ''}>${c}</option>`).join('')}
+              ${Object.keys(catMap).map((c) => `<option value="${esc(c)}" ${c === d.category_code ? 'selected' : ''}>${esc(catMap[c])}</option>`).join('')}
             </select></div>
             <div class="col-md-6 mb-2"><label class="form-label">修正严重度</label><select class="form-select" name="severity">
               <option value="critical" ${d.severity === 'critical' ? 'selected' : ''}>严重</option>
@@ -117,7 +135,7 @@
         const category_code = fd.get('category_code');
         const res = await API.put(`/api/defects/${d.id}`, {
           review_status: 'confirmed', category_code,
-          category_name: { crack: '裂缝', pothole: '坑槽', rutting: '车辙', subsidence: '沉陷', manhole: '井盖破损' }[category_code] || d.category_name,
+          category_name: catMap[category_code] || d.category_name,
           severity: fd.get('severity'), remark: fd.get('remark'),
         });
         if (res) { UI.toast('复核已确认并记录审计日志'); load(); }
@@ -156,10 +174,16 @@
   document.getElementById('defectBatchConfirm').addEventListener('click', () => batch('confirm'));
   document.getElementById('defectBatchFalse').addEventListener('click', () => batch('false_positive'));
   document.getElementById('defectExport').addEventListener('click', async () => {
-    const res = await API.get('/api/reports/export?format=csv', { silent: true });
-    if (res) UI.toast('缺陷明细 CSV 已导出（演示）');
+    const ok = await UI.downloadFile('/api/reports/export?format=csv', '道路缺陷巡检明细.csv');
+    if (ok) UI.toast('缺陷明细 CSV 已下载并记录审计日志');
   });
   window.addEventListener('app:refresh', load);
+  // 定时同步其他页面/任务新产生的缺陷，弹窗复核时不打断操作
+  setInterval(() => {
+    if (document.hidden) return;
+    if (document.getElementById('appModal')?.classList.contains('show')) return;
+    load();
+  }, 10000);
   st.filters = UI.filterBar('defectFilter', () => { st.page = 1; load(); }).values;
   load();
   const id = new URLSearchParams(location.search).get('id');
