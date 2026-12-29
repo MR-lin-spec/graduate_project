@@ -90,6 +90,8 @@
       document.querySelectorAll('#sidebarUserName').forEach((el) => { el.textContent = name; });
       document.querySelectorAll('#sidebarUserRole').forEach((el) => { el.textContent = role; });
       document.querySelectorAll('#sidebarAvatar').forEach((el) => { el.textContent = name.slice(0, 1); });
+      document.querySelectorAll('#topbarUserName').forEach((el) => { el.textContent = `${name} · ${role}`; });
+      document.querySelectorAll('#topbarUserAvatar').forEach((el) => { el.textContent = name.slice(0, 1); });
       if (res.user.role !== 'admin') {
         document.querySelectorAll('[data-role="admin"]').forEach((el) => {
           el.title = '仅管理员可访问';
@@ -97,8 +99,14 @@
         });
       }
     }).catch(() => {});
+    const doLogout = (e) => {
+      e.preventDefault();
+      API.post('/api/logout', {}, { silent: true }).catch(() => {}).finally(() => { window.location.href = '/login'; });
+    };
     const logout = document.getElementById('sidebarLogoutBtn');
-    if (logout) logout.addEventListener('click', () => { window.location.href = '/login'; });
+    if (logout) logout.addEventListener('click', doLogout);
+    const topLogout = document.getElementById('logoutBtn');
+    if (topLogout) topLogout.addEventListener('click', doLogout);
   }
 
   document.addEventListener('DOMContentLoaded', () => {

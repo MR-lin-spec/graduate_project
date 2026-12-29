@@ -81,7 +81,10 @@
         </div>
         <div class="mb-3">
           <label class="form-label" for="password">密码<span class="req">*</span></label>
-          <input class="form-control" id="password" name="password" type="password" placeholder="请输入密码" required autocomplete="current-password">
+          <div class="input-group">
+            <input class="form-control" id="password" name="password" type="password" placeholder="请输入密码" required autocomplete="current-password">
+            <button class="btn btn-outline-secondary toggle-pw" type="button" data-target="password" title="显示/隐藏密码"><i class="bi bi-eye"></i></button>
+          </div>
           <div class="form-text-help mt-1">内置账号 admin / reviewer / inspector 的初始密码见根目录 <span class="mono">.env</span> 中 <span class="mono">INIT_*_PASSWORD</span>（示例 <span class="mono">.env.example</span> 为 admin123456）。</div>
         </div>
         <div class="alert alert-danger small py-2 mb-3" id="loginError" style="display:none"></div>
@@ -126,7 +129,10 @@
         </div>
         <div class="mb-3">
           <label class="form-label" for="regPassword">密码<span class="req">*</span></label>
-          <input class="form-control" id="regPassword" name="password" type="password" placeholder="至少 6 位" required minlength="6" autocomplete="new-password">
+          <div class="input-group">
+            <input class="form-control" id="regPassword" name="password" type="password" placeholder="至少 6 位" required minlength="6" autocomplete="new-password">
+            <button class="btn btn-outline-secondary toggle-pw" type="button" data-target="regPassword" title="显示/隐藏密码"><i class="bi bi-eye"></i></button>
+          </div>
         </div>
         <div class="mb-4">
           <label class="form-label" for="regPassword2">确认密码<span class="req">*</span></label>
@@ -148,6 +154,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const registerForm = document.getElementById('registerForm');
 
   const roleHints = { admin: '管理员对应内置账号：admin', reviewer: '复核员对应内置账号：reviewer', inspector: '巡检员对应内置账号：inspector' };
+  document.querySelectorAll('.toggle-pw').forEach((btn) => btn.addEventListener('click', () => {
+    const input = document.getElementById(btn.dataset.target);
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.innerHTML = show ? '<i class="bi bi-eye-slash"></i>' : '<i class="bi bi-eye"></i>';
+  }));
+
   const regError = document.getElementById('regError');
 
   document.querySelectorAll('.login-tabs button').forEach((tab) => tab.addEventListener('click', () => {

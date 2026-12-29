@@ -37,15 +37,15 @@
     </a>
     <div class="topbar-user dropdown">
       <button class="topbar-user-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-        <span class="sidebar-avatar" style="width:26px;height:26px;flex-basis:26px;font-size:11px">管</span>
-        <span class="d-none d-md-inline">系统管理员</span>
+        <span class="sidebar-avatar" id="topbarUserAvatar" style="width:26px;height:26px;flex-basis:26px;font-size:11px">管</span>
+        <span class="d-none d-md-inline" id="topbarUserName">系统管理员</span>
         <i class="bi bi-chevron-down small"></i>
       </button>
       <ul class="dropdown-menu dropdown-menu-end shadow">
         <li><a class="dropdown-item small" href="{{ url_for('users') }}"><i class="bi bi-person me-2"></i>个人与用户管理</a></li>
         <li><a class="dropdown-item small" href="{{ url_for('settings') }}"><i class="bi bi-sliders me-2"></i>系统配置</a></li>
         <li><hr class="dropdown-divider"></li>
-        <li><a class="dropdown-item small" href="{{ url_for('login') }}"><i class="bi bi-box-arrow-right me-2"></i>退出登录</a></li>
+        <li><a class="dropdown-item small" href="{{ url_for('login') }}" id="logoutBtn"><i class="bi bi-box-arrow-right me-2"></i>退出登录</a></li>
       </ul>
     </div>
   </div>

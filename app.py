@@ -337,8 +337,11 @@ def _resource_info() -> dict:
 # ---------------------------------------------------------------------------
 @app.get("/api/session")
 def api_session():
-    return jsonify({"user": {"username": "admin", "display_name": "系统管理员", "role": "admin",
-                             "role_label": "演示账号 · 全部权限"}, "demo_mode": config.demo_mode})
+    role = session.get("role") or "admin"
+    role_label = {"admin": "管理员", "reviewer": "复核员", "inspector": "巡检员"}.get(role, "巡检员")
+    return jsonify({"user": {"username": session.get("user") or "admin",
+                             "display_name": session.get("display_name") or ("系统管理员" if role == "admin" else role_label),
+                             "role": role, "role_label": role_label}, "demo_mode": config.demo_mode})
 
 
 @app.post("/api/login")
@@ -354,8 +357,8 @@ def api_login():
             if row and row["role"] != selected:
                 return jsonify({"message": "所选身份与账号角色不一致，请重新选择身份或账号"}), 401
     session["user"] = username
-    session["display_name"] = "系统管理员" if config.demo_mode else "巡检用户"
     session["role"] = selected if selected in role_labels else ("admin" if config.demo_mode else "inspector")
+    session["display_name"] = role_labels[session["role"]] + (" · 演示账号" if config.demo_mode else "")
     return jsonify({"ok": True, "user": {"username": session["user"], "role": session["role"]},
                     "notice": "演示登录，未进行真实凭据校验" if config.demo_mode else "已登录"})
 

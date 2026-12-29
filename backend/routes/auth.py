@@ -25,8 +25,12 @@ def login():
         return err("用户名和密码为必填项"), 400
     with session_scope() as db:
         user = db.scalars(select(User).where(User.username == username)).first()
-        if not user or not user.enabled or not verify_password(user.password_hash, password):
-            return err("用户名或密码错误，或账号已禁用；内置账号初始密码见 .env 中 INIT_*_PASSWORD", 401)
+        if not user:
+            return err("用户名不存在，请核对账号或注册新账号", 401)
+        if not user.enabled:
+            return err("账号已禁用，请联系管理员启用", 401)
+        if not verify_password(user.password_hash, password):
+            return err("密码错误，请核对；内置账号初始密码见 .env 中 INIT_*_PASSWORD", 401)
         selected_role = str(body.get("role") or "").strip()
         if selected_role and selected_role in ROLE_LABELS and selected_role != user.role:
             return err("所选身份与账号角色不一致，请重新选择身份或账号", 401)
