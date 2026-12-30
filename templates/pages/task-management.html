@@ -1,7 +1,6 @@
 {% extends 'layouts/app-shell.html' %}
 {% from 'components/filter-bar.html' import filter_bar %}
 {% from 'components/data-table.html' import data_table, pagination %}
-{% from 'components/stage-stepper.html' import stage_stepper %}
 
 {% block content %}
 <div class="page-header">
@@ -13,11 +12,6 @@
     <button class="btn btn-light-border btn-sm" id="taskRefresh"><i class="bi bi-arrow-clockwise"></i>刷新</button>
     <button class="btn btn-primary btn-sm" id="taskCreate"><i class="bi bi-plus-lg"></i>新建巡检任务</button>
   </div>
-</div>
-
-<div class="card">
-  <div class="card-header"><h2 class="card-title"><i class="bi bi-diagram-3"></i>检测处理阶段</h2><span class="small text-muted-2">解析 → 抽帧 → YOLO 粗筛 → VLM 精细判断 → 待复核 → 完成</span></div>
-  <div class="card-body py-2">{{ stage_stepper(['等待调度', '文件解析', '视频抽帧', 'YOLO 粗筛', 'VLM 精细判断', '待复核', '完成'], 3) }}</div>
 </div>
 
 {% call filter_bar('taskFilter', '搜索任务名称、数据、模型版本...', [
